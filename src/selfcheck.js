@@ -1,6 +1,8 @@
 import net from 'node:net';
 import assert from 'node:assert/strict';
-import { parseProfileScript, formatSaleComment, generateResellerCode, isLimitUptime, normalizeResellerName, validateResellerName } from './hmp.js';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { parseProfileScript, formatSaleComment, generateResellerCode, generateTicketCode, isLimitUptime, normalizeResellerName, validateResellerName, localDateISO, currentMonthKey, monthRange } from './hmp.js';
 import { encodeSentence, takeSentence } from './protocol.js';
 import { createHotspotUser, endpointFrom, fetchProfiles, runCommands } from './mikrotik.js';
 
@@ -187,5 +189,142 @@ assert.deepEqual(endpointFrom('vpn.exemple.net:10443', 8728), { host: 'vpn.exemp
 assert.deepEqual(endpointFrom('10.147.17.2', 8291), { host: '10.147.17.2', port: 8291 });
 assert.deepEqual(endpointFrom('192.168.88.1', 8728), { host: '192.168.88.1', port: 8728 });
 assert.deepEqual(endpointFrom('[2001:db8::1]:8729', 8728), { host: '2001:db8::1', port: 8729 });
+
+// --- local-api.js : helpers purs chargés dans un contexte navigateur simulé ---
+const makeStorage = () => {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(String(k)) ? map.get(String(k)) : null),
+    setItem: (k, v) => map.set(String(k), String(v)),
+    removeItem: (k) => map.delete(String(k)),
+    clear: () => map.clear(),
+  };
+};
+const localCtx = {
+  console, Intl, URL, URLSearchParams, Date, Math, JSON, Map, Set, Promise,
+  Number, String, Boolean, Array, Object, RegExp, Error, TypeError, RangeError,
+  Symbol, BigInt, Uint8Array, Uint32Array, ArrayBuffer, TextEncoder, TextDecoder,
+  atob, btoa, crypto, queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval,
+  localStorage: makeStorage(),
+  sessionStorage: makeStorage(),
+  indexedDB: { open: () => { throw new Error('indexedDB absent du selfcheck'); } },
+  location: { search: '', pathname: '/', hash: '', href: 'http://app.local/' },
+  history: { replaceState() {} },
+  navigator: { userAgent: 'selfcheck' },
+  document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: () => ({}) },
+  fetch: () => Promise.reject(new Error('réseau absent du selfcheck')),
+};
+localCtx.window = localCtx;
+localCtx.self = localCtx;
+localCtx.globalThis = localCtx;
+vm.createContext(localCtx);
+vm.runInContext(
+  readFileSync(new URL('../public/local-api.js', import.meta.url), 'utf8'),
+  localCtx,
+);
+const local = localCtx;
+// Les objets créés dans le contexte vm ont un prototype différent : on normalise.
+const j = (v) => JSON.parse(JSON.stringify(v));
+
+// Parité avec hmp.js : les duplicatas serveur/client ne doivent pas diverger.
+const sysTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+assert.deepEqual(j(local.parseProfileScript(script)), j(parsed));
+assert.deepEqual(j(local.parseProfileScript('')), { price: null, validity: null, uptimeHint: null });
+assert.equal(local.isLimitUptime('3h'), true);
+assert.equal(local.isLimitUptime('3 heures'), false);
+assert.equal(local.normalizeResellerName('  Horizon   team '), 'HORIZON TEAM');
+assert.equal(local.validateResellerName('HORIZON TEAM'), '');
+assert.ok(local.validateResellerName('HORIZON TEAM!'));
+assert.equal(
+  local.formatSaleComment({ code: '864', name: 'GOGOUNA', date: new Date('2025-03-11T12:00:00Z') }),
+  formatSaleComment({ code: '864', name: 'GOGOUNA', date: new Date('2025-03-11T12:00:00Z'), timeZone: sysTz }),
+);
+assert.equal(local.localDateISO(new Date('2025-03-11T12:00:00Z')), localDateISO(new Date('2025-03-11T12:00:00Z'), sysTz));
+assert.equal(local.currentMonthKey(new Date('2026-01-15T12:00:00Z')), currentMonthKey(sysTz, new Date('2026-01-15T12:00:00Z')));
+assert.deepEqual(j(local.monthRange('2025-12')), j(monthRange('2025-12')));
+assert.equal(local.monthRange('2025-13'), null);
+assert.deepEqual(j(local.hostEndpoint('vpn.exemple.net:10443', 8728)), j(endpointFrom('vpn.exemple.net:10443', 8728)));
+assert.deepEqual(j(local.hostEndpoint('[2001:db8::1]:8729', 8728)), j(endpointFrom('[2001:db8::1]:8729', 8728)));
+
+// Génération de codes : bornes, unicité, repli en saturation.
+for (let i = 0; i < 2000; i += 1) {
+  const v = local.randomBelow(97);
+  assert.ok(Number.isInteger(v) && v >= 0 && v < 97);
+}
+const allUsed = Array.from({ length: 900 }, (_, i) => String(100 + i));
+assert.equal(local.generateResellerCode(allUsed), '1000');
+assert.match(local.generateResellerCode(['864', '856']), /^\d{3}$/);
+assert.match(local.generateTicketCode(), /^[abcdefghjkmnpqrstuvwxyz]{3}[23456789]{3}$/);
+assert.match(generateTicketCode(), /^[abcdefghjkmnpqrstuvwxyz]{3}[23456789]{3}$/);
+
+// Parsing des scripts de vente routeur.
+const scriptName = '2026-02-11-|-09:41:03-|-864-|-100-|-1.2.3.4-|-AA:BB-|-24h-|-3H-|-vc-864-11.02.26-HORIZON';
+const entry = local.parseSaleScriptName(scriptName);
+assert.equal(entry.date, '2026-02-11');
+assert.equal(entry.code, '864');
+assert.equal(entry.price, 100);
+assert.equal(entry.validity, '24h');
+assert.equal(entry.uptimeHint, '3H');
+assert.equal(entry.comment, 'vc-864-11.02.26-HORIZON');
+assert.equal(local.parseSaleScriptName('trop-court'), null);
+assert.equal(local.parseSaleScriptName('11/02/2026-|-09:41:03-|-864-|-100-|-a-|-m-|-24h-|-3H-|-x'), null);
+assert.equal(local.parseSaleScriptName(scriptName.replace(/-\|-/g, '|--|')).code, '864');
+assert.equal(
+  local.scriptConnectedAt({ date: '2026-02-11', time: '09:41:03' }).getTime(),
+  new Date('2026-02-11T09:41:03').getTime(),
+);
+assert.equal(local.stripAppCommentMark('AP>vc-1-01.01.25-A'), 'vc-1-01.01.25-A');
+assert.equal(local.resellerNameFromComment('vc-864-11.02.26-HORIZON TEAM'), 'HORIZON TEAM');
+assert.equal(local.resellerNameFromComment('AP>vc-864-11.02.26-KM'), 'KM');
+assert.equal(local.resellerNameFromComment(''), '');
+assert.deepEqual(j(local.scriptOwnersBetween('2025-11-01', '2026-02-28')), ['112025', '122025', '012026', '022026']);
+assert.deepEqual(j(local.scriptOwnersBetween('bad', '2026-02-28')), []);
+assert.deepEqual(j(local.parseSaleKeywords(' k1, k2 ;k1\n')), ['k1', 'k2']);
+assert.deepEqual(j(local.parseSaleKeywords(` ${'x'.repeat(50)} ,ok `)), ['ok']);
+assert.deepEqual(j(local.monthCodesMap({ hmp_codes: { '2026-02': '864' } }, '2026-02')), { '*': '864' });
+assert.deepEqual(j(local.monthCodesMap({ hmp_codes: { '2026-02': { '3h': '864' } } }, '2026-02')), { '3h': '864' });
+assert.deepEqual(j(local.monthCodesMap({}, '2026-02')), {});
+
+// Compta : parts revendeur/réseau, taux manquants, agrégats.
+assert.equal(local.parseRatePercent(''), null);
+assert.equal(local.parseRatePercent('101'), null);
+assert.equal(local.parseRatePercent('-5'), null);
+assert.equal(local.parseRatePercent('33,333'), 33.33);
+assert.deepEqual(j(local.shareFromAmount(1000, 30)), { rate: 30, networkShare: 300, resellerShare: 700 });
+assert.deepEqual(j(local.shareFromAmount(1000, '')), { rate: null, resellerShare: null, networkShare: null });
+const split = local.shareFromAmount(333, 10);
+assert.equal(split.resellerShare + split.networkShare, 333);
+
+const testResellers = [
+  { id: 1, hmp_name: 'ALICE', rate_percent: 30, router_id: 7 },
+  { id: 2, hmp_name: 'BOB', rate_percent: 50, router_id: 7 },
+];
+const testRouters = [{ id: 7, name: 'HORIZON TEAM' }];
+const testSales = [
+  { reseller_id: 1, price: 1000, profile_name: '3h' },
+  { reseller_id: 1, price: 500, profile_name: '24h' },
+  { reseller_id: 2, price: 400, profile_name: '3h' },
+];
+const settle = local.settlementFromSales(testSales, testResellers, testRouters);
+assert.equal(settle.total, 1900);
+assert.equal(settle.resellerShare, 1250);
+assert.equal(settle.networkShare, 650);
+assert.equal(settle.rate, null);
+assert.equal(settle.networkName, 'HORIZON TEAM');
+assert.equal(settle.resellerName, '');
+const missingSettle = local.settlementFromSales([{ reseller_id: 9, price: 100 }], testResellers, testRouters);
+assert.equal(missingSettle.resellerShare, null);
+assert.equal(missingSettle.missingRate, 1);
+
+const report = local.recettesReport(testSales, testResellers, testRouters);
+assert.equal(report.count, 3);
+assert.equal(report.total, 1900);
+assert.equal(report.resellerShare + report.networkShare, 1900);
+assert.equal(report.byReseller.length, 2);
+assert.equal(report.byReseller[0].name, 'ALICE');
+assert.equal(report.missingRate, 0);
+const missingReport = local.recettesReport([{ reseller_id: 9, price: 100 }], testResellers, testRouters);
+assert.equal(missingReport.missingRate, 1);
+assert.equal(missingReport.missingAmount, 100);
 
 console.log('selfcheck ok');
