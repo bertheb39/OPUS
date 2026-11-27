@@ -30,9 +30,26 @@ async function googleFetch(url, options = {}) {
   if (!useGoogleProxy()) {
     return fetch(url, options);
   }
-  const response = await fetch('/api/google/fetch', {
+  let endpoint = '/api/google/fetch';
+  let headers = { 'Content-Type': 'application/json' };
+  if (typeof webApiUrl === 'function' && typeof webApiHeaders === 'function') {
+    endpoint = webApiUrl('/api/google/fetch');
+    headers = webApiHeaders(headers);
+  } else {
+    try {
+      const data = JSON.parse(sessionStorage.getItem('opus.webAccess') || 'null');
+      if (data && data.token) {
+        const origin = String(data.origin || '').replace(/\/$/, '');
+        if (origin) endpoint = `${origin}/api/google/fetch`;
+        headers.Authorization = `Bearer ${data.token}`;
+      }
+    } catch {
+      // Page de retour Gmail sans session web.
+    }
+  }
+  const response = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       url,
       method: options.method || 'GET',
@@ -84,8 +101,9 @@ function driveErrorMessage(error) {
   if (isNetworkError(error)) {
     return 'Dernier envoi impossible : Google Drive n\'a pas répondu.';
   }
-  const message = String((error && error.message) || '').trim();
-  return message || 'La copie Drive n\'a pas abouti.';
+  return typeof friendlyError === 'function'
+    ? friendlyError(error, 'La copie Drive n’a pas abouti.')
+    : 'La copie Drive n’a pas abouti.';
 }
 
 function driveStatusText() {
@@ -168,7 +186,7 @@ async function createDriveFile(text) {
   });
 }
 
-function googleAuthUrl(redirect, challenge) {
+function googleAuthUrl(redirect, challenge, state = 'tickets') {
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.searchParams.set('client_id', GOOGLE_CLIENT_ID);
   url.searchParams.set('redirect_uri', redirect);
@@ -178,7 +196,7 @@ function googleAuthUrl(redirect, challenge) {
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('access_type', 'offline');
   url.searchParams.set('prompt', 'consent');
-  url.searchParams.set('state', 'tickets');
+  url.searchParams.set('state', state);
   return url.toString();
 }
 
@@ -363,8 +381,54 @@ function scheduleDriveBackup() {
   }, 4000);
 }
 
+async function openGoogleBridge() {
+  const endpoint = typeof webApiUrl === 'function' ? webApiUrl('/api/web/gmail-bridge') : '/api/web/gmail-bridge';
+  const headers = typeof webApiHeaders === 'function' ? webApiHeaders() : {};
+  const response = await fetch(endpoint, { method: 'POST', headers });
+  if (!response.ok) return false;
+  const data = await response.json().catch(() => ({}));
+  return Boolean(data.ok);
+}
+
+function closeGoogleBridge() {
+  const endpoint = typeof webApiUrl === 'function' ? webApiUrl('/api/web/gmail-bridge/close') : '/api/web/gmail-bridge/close';
+  const headers = typeof webApiHeaders === 'function' ? webApiHeaders() : {};
+  return fetch(endpoint, { method: 'POST', headers }).catch(() => {});
+}
+
+function waitForGoogleCode(popup, url, state) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error, code) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(timer);
+      window.removeEventListener('message', onMessage);
+      if (popup && !popup.closed) popup.close();
+      if (error) reject(error);
+      else resolve(code);
+    };
+    const onMessage = (event) => {
+      if (event.origin !== 'http://127.0.0.1:4173') return;
+      const data = event.data || {};
+      if (data.source !== 'opus-google' || data.state !== state) return;
+      if (data.error) finish(new Error(`La liaison Gmail a échoué. ${data.error}`));
+      else if (!data.code) finish(new Error('La liaison Gmail a été annulée.'));
+      else finish(null, data.code);
+    };
+    const timer = setInterval(() => {
+      if (popup.closed) finish(new Error('La liaison Gmail a été annulée.'));
+    }, 400);
+    window.addEventListener('message', onMessage);
+    popup.location.href = url;
+  });
+}
+
 async function connectGoogle(options = {}) {
   if (!googleReady()) throw new Error('Le bouton est au bon endroit. Google doit encore accepter l\'application : dites-moi quand ce Gmail est ouvert dans le navigateur.');
+  const bridge = typeof webPlatform === 'function' && webPlatform() && location.port !== '4173';
+  const popup = bridge ? window.open('', 'opus-google', 'popup,width=520,height=680') : null;
+  if (bridge && !popup) throw new Error('Autorisez la fenêtre du navigateur, puis reliez Gmail à nouveau.');
   if (options.next) sessionStorage.setItem(oauthNextKey, options.next);
   if (options.restore) sessionStorage.setItem(restoreIntentKey, '1');
   const verifier = randomVerifier();
@@ -372,6 +436,7 @@ async function connectGoogle(options = {}) {
   const challenge = await codeChallenge(verifier);
   const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.RouterOs;
   if (plugin && plugin.googleLogin) {
+    if (popup && !popup.closed) popup.close();
     const result = await plugin.googleLogin({
       clientId: GOOGLE_CLIENT_ID,
       challenge,
@@ -381,8 +446,25 @@ async function connectGoogle(options = {}) {
     sessionStorage.setItem(googleLinkedKey, '1');
     return 'linked';
   }
-  location.assign(googleAuthUrl(`${location.origin}/oauth.html`, challenge));
-  return 'redirect';
+  if (!bridge) {
+    location.assign(googleAuthUrl(`${location.origin}/oauth.html`, challenge));
+    return 'redirect';
+  }
+  const ready = await openGoogleBridge();
+  if (!ready) {
+    if (popup && !popup.closed) popup.close();
+    throw new Error('La liaison Gmail n’a pas démarré. Relancez le site avec npm run web, puis réessayez.');
+  }
+  const redirect = 'http://127.0.0.1:4173/oauth.html';
+  const state = `tickets|${location.origin}`;
+  try {
+    const code = await waitForGoogleCode(popup, googleAuthUrl(redirect, challenge, state), state);
+    await exchangeCode(code, redirect, verifier);
+    sessionStorage.setItem(googleLinkedKey, '1');
+    return 'linked';
+  } finally {
+    await closeGoogleBridge();
+  }
 }
 
 async function finishOAuth() {

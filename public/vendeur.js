@@ -43,14 +43,26 @@ function dock(screen) {
     ['actifs', 'Actifs', '<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/>'],
     ['history', 'Rapport', '<path d="M6 7h12M6 12h12M6 17h8"/>'],
   ];
-  return `
-    <nav class="dock" aria-label="Navigation">
-      ${items.map(([id, label, icon]) => `
+  const buttons = items.map(([id, label, icon]) => `
         <button type="button" data-action="screen" data-screen="${id}" aria-selected="${screen === id ? 'true' : 'false'}">
           <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>
           <span>${label}</span>
         </button>
-      `).join('')}
+      `).join('');
+  if (!webPlatform()) {
+    return `
+    <nav class="dock" aria-label="Navigation">
+      ${buttons}
+    </nav>
+  `;
+  }
+  const admin = typeof isOwner === 'function' && isOwner()
+    ? `<div class="dock-group"><p class="dock-label">Compte</p><a class="dock-link" href="admin.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="10" rx="2"/><path d="M8 8V6M12 8V5M16 8V6"/></svg><span>Admin</span></a></div>`
+    : '';
+  return `
+    <nav class="dock dock-side" aria-label="Navigation">
+      <div class="dock-group"><p class="dock-label">Caisse</p>${buttons}</div>
+      ${admin}
     </nav>
   `;
 }
@@ -187,7 +199,7 @@ function renderList() {
     </article>
   `).join('');
   app.innerHTML = `
-    <div class="sheet">
+    <div class="sheet" data-screen="list">
       ${holdBanner()}
       <p class="meta">${esc(state.me.name)} · ${esc(state.me.routerName)}</p>
       <section class="card">
@@ -213,7 +225,7 @@ function renderTicket() {
   const svg = typeof qrSvg === 'function' ? qrSvg(ticket.loginUrl || ticket.code) : '';
   const reused = Boolean(ticket.reused);
   app.innerHTML = `
-    <div class="sheet">
+    <div class="sheet" data-screen="ticket">
     <section class="card">
       <h1>${reused ? 'Ticket trouvé' : 'Code du client'}</h1>
       ${reused ? '<p class="meta">Pas encore connecté — photo, scan ou relevez le code.</p>' : ''}
@@ -236,7 +248,7 @@ function renderTicket() {
 function renderVerifySold() {
   const result = state.verifyResult || {};
   app.innerHTML = `
-    <div class="sheet">
+    <div class="sheet" data-screen="verify">
       <section class="card">
         <h1>Résultat</h1>
         <p class="verify-sold">${esc(result.message || 'Ce ticket a déjà été vendu.')}</p>
@@ -286,7 +298,7 @@ function renderHistory() {
     ? `À reverser à <strong>${esc(networkName)}</strong>`
     : 'À reverser';
   app.innerHTML = `
-    <div class="sheet">
+    <div class="sheet" data-screen="history">
     ${holdBanner()}
     <div class="stat-grid">
       ${statCard("Aujourd'hui", report ? report.today.count : null, report ? report.today.amount : null, { period: 'today', selected: kind === 'today' })}
@@ -329,7 +341,7 @@ function renderActifs() {
   const list = state.actifs?.sessions || [];
   const clock = state.actifs?.at ? formatClock(state.actifs.at) : '';
   app.innerHTML = `
-    <div class="sheet">
+    <div class="sheet" data-screen="actifs">
     ${holdBanner()}
     <section class="card">
       <div class="actifs-head">
@@ -352,6 +364,11 @@ function render(options = {}) {
     document.body.classList.toggle('has-dock', state.authed);
     logoutButton.hidden = !state.authed;
     if (adminLink) adminLink.hidden = !isOwner();
+    if (webPlatform() && state.authed) {
+      const title = document.querySelector('header strong');
+      const names = { list: 'Vendre', actifs: 'Actifs', history: 'Rapport', ticket: 'Ticket', verify: 'Ticket' };
+      if (title && names[state.screen || 'list']) title.textContent = names[state.screen || 'list'];
+    }
     if (!state.authed) {
       renderLogin();
       if (typeof placeAppDock === 'function') placeAppDock('');
@@ -827,8 +844,10 @@ async function boot() {
     idleLogout.done = false;
   } catch (error) {
     state.authed = false;
-    if (error?.message && !/Failed to fetch|NetworkError/i.test(error.message)) {
-      showToast(error.message, 'err', 7000);
+    // Pas de connexion au démarrage : l’écran de connexion suffit, pas de message.
+    const notLogged = /Connexion requise/i.test(error?.message || '');
+    if (error?.message && !notLogged && !/Failed to fetch|NetworkError/i.test(error.message)) {
+      showToast(error.message, 'err', 4000);
     }
   } finally {
     state.busy = false;

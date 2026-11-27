@@ -33,6 +33,15 @@ const loginAttempts = new Map();
 
 const app = express();
 app.disable('x-powered-by');
+
+setInterval(() => {
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(new Date().toISOString());
+  const now = Date.now();
+  for (const [ip, entry] of loginAttempts) {
+    if (entry.until <= now) loginAttempts.delete(ip);
+  }
+}, 10 * 60 * 1000).unref();
+
 app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');

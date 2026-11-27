@@ -1,3 +1,7 @@
+function webPlatform() {
+  return document.documentElement.classList.contains('platform-web');
+}
+
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;',
@@ -195,7 +199,7 @@ function showBrandSplash({ minMs = 2600 } = {}) {
         <span class="brand-splash-ring brand-splash-ring-a" aria-hidden="true"></span>
         <span class="brand-splash-ring brand-splash-ring-b" aria-hidden="true"></span>
         <span class="brand-splash-glow" aria-hidden="true"></span>
-        <img class="brand-splash-logo" src="app-icon.png" alt="" width="168" height="168" decoding="async">
+        <img class="brand-splash-logo" src="app-icon.png?v=1" alt="" width="168" height="168" decoding="async">
       </div>
       <p class="brand-splash-copy">Outil de gestion du hotspot</p>
     `;
@@ -212,7 +216,27 @@ function showBrandSplash({ minMs = 2600 } = {}) {
   });
 }
 
+// Détails techniques (réseau, Google, Firebase, code HTTP, pile d’exécution…) :
+// ils ne doivent jamais s’afficher à l’écran. Ils restent dans la console.
+const technicalErrorPattern = /https?:\/\/|\bHTTP\b|(?:status|code|erreur|error)\s*:?\s*[1-5]\d\d\b|failed to fetch|networkerror|load failed|typeerror|rangeerror|syntaxerror|referenceerror|domexception|indexeddb|unexpected token|\bjson\b|econn|etimedout|enotfound|timeout|timed out|gzip|\bstack\b|\bundefined\b|\bnull\b|\bNaN\b|\bError\b|exception|\[object|redirect_uri|oauth|firebase|firestore|auth\/|permission_denied|\b[A-Z]{3,}(?:_[A-Z]{2,})+\b|[{}]/i;
+
+function isTechnicalError(text) {
+  return technicalErrorPattern.test(String(text || ''));
+}
+
+function friendlyError(error, fallback = 'Une erreur est survenue. Réessayez.') {
+  const raw = String((error && error.message) || error || '').trim();
+  if (raw && typeof console !== 'undefined') console.error('[Tickets]', error);
+  if (!raw || isTechnicalError(raw)) return fallback;
+  return raw;
+}
+
 function showToast(message, kind = 'ok', durationMs = 2200) {
+  let text = message instanceof Error ? message.message : String(message ?? '');
+  if (kind === 'err' && isTechnicalError(text)) {
+    if (typeof console !== 'undefined') console.error('[Tickets]', text);
+    text = 'Une erreur est survenue. Réessayez.';
+  }
   let root = document.getElementById('toast-root');
   if (!root) {
     root = document.createElement('div');
@@ -222,7 +246,7 @@ function showToast(message, kind = 'ok', durationMs = 2200) {
   root.replaceChildren();
   const toast = document.createElement('div');
   toast.className = `toast toast-${kind}`;
-  toast.textContent = message;
+  toast.textContent = text;
   root.appendChild(toast);
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => {
@@ -291,7 +315,7 @@ async function api(url, options = {}) {
   return localApi(url, options);
 }
 
-const APP_VERSION = '2.8.10';
+const APP_VERSION = '2.8.11';
 const UPDATE_REPO = 'bertheb39/OPUS';
 const activityKey = 'opus.activity';
 const currencyKey = 'opus.currency';
@@ -853,7 +877,7 @@ async function openAboutSheet() {
   root.className = 'modal-overlay';
   root.innerHTML = `
     <section class="modal about-card" role="dialog" aria-modal="true" aria-labelledby="about-title">
-      <img class="about-logo" src="Logo.png" alt="" width="112" height="112">
+      <img class="about-logo" src="Logo.png?v=1" alt="" width="112" height="112">
       <p class="about-name" id="about-title">HORIZON&nbsp;TEAM</p>
       <p class="about-line">Cette application est conçue par <strong>HORIZON&nbsp;TEAM</strong></p>
       <div class="about-contacts">

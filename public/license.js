@@ -34,10 +34,18 @@ function readLicenseCache() {
   }
 }
 
+function randomIdPart(length) {
+  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz';
+  const values = crypto.getRandomValues(new Uint8Array(length));
+  let out = '';
+  for (const value of values) out += alphabet[value % 36];
+  return out;
+}
+
 function licenseWorkspaceId() {
   let id = localStorage.getItem(workspaceIdKey);
   if (!id) {
-    id = `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    id = `ws-${Date.now().toString(36)}-${randomIdPart(6)}`;
     localStorage.setItem(workspaceIdKey, id);
   }
   return id;
@@ -281,7 +289,7 @@ function workspaceLicenseSnapshot() {
 function licenseDeviceId() {
   let id = localStorage.getItem(licenseDeviceKey);
   if (!id) {
-    id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    id = `dev-${Date.now().toString(36)}-${randomIdPart(8)}`;
     localStorage.setItem(licenseDeviceKey, id);
   }
   return id;
@@ -395,15 +403,28 @@ async function fetchPasswordReset(code) {
 }
 
 async function writePasswordReset(code, record) {
+  const id = normalizeLicenseCode(code);
   const body = JSON.stringify({
     fields: {
-      code: { stringValue: normalizeLicenseCode(code) },
+      code: { stringValue: id },
       until: { stringValue: record.until || '' },
       used: { stringValue: record.used || '0' },
     },
   });
+  const mask = 'updateMask.fieldPaths=code&updateMask.fieldPaths=until&updateMask.fieldPaths=used';
+  const asOperator = typeof operatorFirestore === 'function'
+    && typeof readOperatorAuth === 'function'
+    && Boolean(readOperatorAuth());
+  if (asOperator) {
+    const patched = await operatorFirestore(`password_resets/${encodeURIComponent(id)}?${mask}`, { method: 'PATCH', body });
+    if (patched.ok) return;
+    if (patched.status !== 404) throw new Error('Autorisation non enregistrée.');
+    const created = await operatorFirestore(`password_resets?documentId=${encodeURIComponent(id)}`, { method: 'POST', body });
+    if (!created.ok) throw new Error('Autorisation non enregistrée.');
+    return;
+  }
   const patched = await firestoreRequest(
-    `${passwordResetDocUrl(code)}&updateMask.fieldPaths=code&updateMask.fieldPaths=until&updateMask.fieldPaths=used`,
+    `${passwordResetDocUrl(code)}&${mask}`,
     { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body },
   );
   if (patched.ok) return;
@@ -411,7 +432,7 @@ async function writePasswordReset(code, record) {
   const project = encodeURIComponent(FIREBASE_PROJECT_ID);
   const key = encodeURIComponent(FIREBASE_API_KEY);
   const created = await firestoreRequest(
-    `https://firestore.googleapis.com/v1/projects/${project}/databases/%28default%29/documents/password_resets?documentId=${encodeURIComponent(normalizeLicenseCode(code))}&key=${key}`,
+    `https://firestore.googleapis.com/v1/projects/${project}/databases/%28default%29/documents/password_resets?documentId=${encodeURIComponent(id)}&key=${key}`,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
   );
   if (!created.ok) throw new Error('Autorisation non enregistrée. Publiez les règles password_resets.');
@@ -1270,8 +1291,9 @@ async function paintLicenseOffers(root) {
         if (status) status.textContent = 'Demande envoyée. Dès validation, la licence s’active ici.';
         showToast('Demande envoyée.', 'ok');
       } catch (error) {
-        if (status) status.textContent = error.message;
-        showToast(error.message, 'err');
+        const text = friendlyError(error, 'La demande n’a pas pu être envoyée. Réessayez.');
+        if (status) status.textContent = text;
+        showToast(text, 'err');
       } finally {
         button.disabled = false;
       }
@@ -1603,8 +1625,9 @@ async function refreshSubscriptionModal(root) {
       showToast('Demande envoyée.', 'ok');
       await refreshSubscriptionModal(root);
     } catch (error) {
-      if (status) status.textContent = error.message;
-      showToast(error.message, 'err');
+      const text = friendlyError(error, 'La demande n’a pas pu être envoyée. Réessayez.');
+      if (status) status.textContent = text;
+      showToast(text, 'err');
       button.disabled = false;
     }
   });
@@ -1753,9 +1776,15 @@ async function refreshLicenseOrGrace() {
     remote.code = cache.code;
     if (normalizeLicenseCode(cache.code) === 'HT-FONDATEUR-001') remote.plan = 'fondateur';
     const mine = licenseDeviceId();
-    if (licenseDeviceTaken(remote, mine)) {
+    const adopt = localStorage.getItem('opus.adoptBoundDevice') === cache.code;
+    if (licenseDeviceTaken(remote, mine) && adopt && remote.deviceId) {
+      localStorage.setItem(licenseDeviceKey, remote.deviceId);
+      localStorage.removeItem('opus.adoptBoundDevice');
+    } else if (licenseDeviceTaken(remote, mine)) {
       showLicenseGate({ mode: 'blocked', canRenew: false, message: 'Ce code est déjà lié à un autre téléphone.' });
       return true;
+    } else if (adopt) {
+      localStorage.removeItem('opus.adoptBoundDevice');
     }
     if (licenseLocksOneDevice(remote) && !remote.deviceId) {
       await bindLicenseDevice(cache.code, mine);

@@ -13,7 +13,7 @@ async function createWindow() {
     height: 820,
     minWidth: 360,
     minHeight: 640,
-    title: 'Tickets 2.0',
+    title: 'Tickets',
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,

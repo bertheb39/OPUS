@@ -1,0 +1,560 @@
+/* Plateforme web uniquement. Le téléphone et le .exe ne chargent pas cette feuille. */
+
+html.platform-web {
+  --platform-nav: 248px;
+  --platform-wide: 1180px;
+}
+
+html.platform-web body {
+  background:
+    radial-gradient(900px 320px at 100% -80px, #d5e4f2 0%, transparent 55%),
+    var(--paper);
+}
+
+html.platform-web body.has-dock .sheet {
+  width: 100%;
+  max-width: none;
+  padding: 16px 20px 28px;
+}
+
+html.platform-web .dock button {
+  font-size: 11px;
+  gap: 3px;
+  padding: 6px 2px 5px;
+}
+
+html.platform-web .dock svg {
+  width: 20px;
+  height: 20px;
+}
+
+html.platform-web body.page-admin #to-clients,
+html.platform-web body.page-admin #to-sale,
+html.platform-web body.page-vendeur #to-admin {
+  display: none !important;
+}
+
+html.platform-web .sheet[data-tab="settings"] .help,
+html.platform-web .sheet[data-tab="routers"] .help {
+  display: none;
+}
+
+html.platform-web .modal {
+  width: min(480px, 100%);
+}
+
+html.platform-web #clients-modal .clients-modal {
+  width: min(880px, 100%);
+}
+
+@media (min-width: 840px) {
+  html.platform-web body.gate {
+    display: grid;
+    grid-template-columns: minmax(300px, 0.86fr) minmax(420px, 1.14fr);
+    min-height: 100dvh;
+    background: var(--paper);
+  }
+
+  html.platform-web body.gate > header {
+    position: relative;
+    min-height: 100dvh;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 48px 44px;
+    background:
+      radial-gradient(420px 240px at 12% 0%, rgba(255, 255, 255, 0.16), transparent 62%),
+      linear-gradient(168deg, #1b4f86 0%, #163f68 42%, #12324f 100%);
+  }
+
+  html.platform-web body.gate > header strong {
+    overflow: visible;
+    font-size: 46px;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 0.98;
+    white-space: normal;
+  }
+
+  html.platform-web body.gate > header strong::after {
+    content: "Outil de gestion du hotspot";
+    display: block;
+    max-width: 16rem;
+    margin-top: 14px;
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: 0;
+    line-height: 1.45;
+  }
+
+  html.platform-web body.gate > header .header-actions {
+    position: absolute;
+    top: 28px;
+    right: 28px;
+  }
+
+  html.platform-web body.gate > header .about-info {
+    background: rgba(255, 255, 255, 0.14);
+    color: white;
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+
+  html.platform-web body.gate main {
+    width: 100%;
+    min-height: 100dvh;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 28px;
+  }
+
+  html.platform-web body.gate main > .card {
+    width: min(420px, 100%);
+    margin: 0;
+    padding: 28px 26px 22px;
+    border-radius: 18px;
+  }
+}
+
+@media (min-width: 900px) {
+  html.platform-web body.has-dock {
+    display: grid;
+    grid-template-columns: var(--platform-nav) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "nav top"
+      "nav stage";
+  }
+
+  html.platform-web body.has-dock > header {
+    grid-area: top;
+    min-height: 60px;
+    padding: 10px 22px;
+  }
+
+  html.platform-web body.has-dock > header strong {
+    font-size: 18px;
+  }
+
+  html.platform-web body.has-dock > main {
+    grid-area: stage;
+    margin: 0;
+  }
+
+  html.platform-web body.has-dock > #app-dock {
+    grid-area: nav;
+    margin: 0;
+    min-height: 0;
+    overflow: auto;
+    background:
+      radial-gradient(280px 180px at 0% 0%, rgba(255, 255, 255, 0.08), transparent 70%),
+      var(--brand-dark);
+  }
+
+  html.platform-web body.has-dock .dock {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    height: auto;
+    padding: 16px 12px 24px;
+    background: transparent;
+  }
+
+  html.platform-web body.has-dock .dock-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  html.platform-web body.has-dock .dock-label {
+    margin: 16px 12px 4px;
+    color: rgba(255, 255, 255, 0.46);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+
+  html.platform-web body.has-dock .dock-group:first-child .dock-label {
+    margin-top: 0;
+  }
+
+  html.platform-web body.has-dock .dock button,
+  html.platform-web body.has-dock .dock-link {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 38px;
+    padding: 7px 12px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-decoration: none;
+    color: rgba(255, 255, 255, 0.78);
+  }
+
+  html.platform-web body.has-dock .dock-link {
+    display: inline-flex;
+    align-items: center;
+    width: 100%;
+  }
+
+  html.platform-web body.has-dock .dock button span,
+  html.platform-web body.has-dock .dock-link span {
+    text-align: left;
+  }
+
+  html.platform-web body.has-dock .dock button:hover,
+  html.platform-web body.has-dock .dock-link:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: white;
+  }
+
+  html.platform-web body.has-dock .dock button[aria-selected="true"],
+  html.platform-web body.has-dock .dock button[aria-selected="true"]:hover {
+    background: white;
+    color: var(--brand-dark);
+  }
+
+  html.platform-web body.has-dock .sheet {
+    width: 100%;
+    margin: 0;
+    padding: 18px 22px 32px;
+  }
+
+  html.platform-web .money-load {
+    top: 0;
+    left: var(--platform-nav);
+    bottom: 0;
+    padding-top: 60px;
+  }
+
+  html.platform-web .sheet[data-screen="list"],
+  html.platform-web .sheet[data-tab="routers"],
+  html.platform-web .sheet[data-tab="profiles"],
+  html.platform-web .sheet[data-tab="resellers"],
+  html.platform-web .sheet[data-tab="settings"],
+  html.platform-web .sheet[data-tab="clients"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+
+  html.platform-web .sheet[data-tab="routers"] {
+    grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  }
+
+  html.platform-web .sheet[data-screen="list"] > p,
+  html.platform-web .sheet[data-screen="list"] > .license-expiry-banner,
+  html.platform-web .sheet > .license-status-card,
+  html.platform-web .sheet[data-tab="clients"] > section.card:has(form[data-form="plan-save"]),
+  html.platform-web .sheet[data-tab="sales"] > *,
+  html.platform-web .sheet[data-tab="recettes"] > *,
+  html.platform-web .sheet[data-tab="actifs"] > * {
+    grid-column: 1 / -1;
+  }
+
+  html.platform-web form[data-form="plan-save"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+
+  html.platform-web form[data-form="plan-save"] > button[type="submit"] {
+    grid-column: 1 / -1;
+    width: auto;
+    min-width: 12rem;
+    justify-self: start;
+  }
+
+  html.platform-web .sheet[data-screen="ticket"] > .card,
+  html.platform-web .sheet[data-screen="verify"] > .card {
+    width: min(440px, 100%);
+    margin-inline: auto;
+    padding: 28px 24px 20px;
+  }
+
+  html.platform-web .sheet[data-screen="history"] > section.card,
+  html.platform-web .sheet[data-tab="sales"] > section.card {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 28px;
+    align-items: start;
+  }
+
+  html.platform-web .sheet[data-screen="history"] > section.card > :not(.sale-card),
+  html.platform-web .sheet[data-tab="sales"] > section.card > :not(.sale-card) {
+    grid-column: 1 / -1;
+  }
+
+  html.platform-web .stat {
+    padding: 18px 16px 16px;
+  }
+
+  html.platform-web .actifs-table {
+    font-size: 13px;
+  }
+
+  html.platform-web .actifs-table th,
+  html.platform-web .actifs-table td {
+    padding: 10px 12px;
+  }
+
+  html.platform-web #subscription-modal.modal-overlay {
+    align-items: center;
+    padding: 28px;
+  }
+
+  html.platform-web #subscription-modal .modal {
+    width: min(440px, 100%);
+    border-radius: 22px;
+  }
+}
+
+@media (max-width: 899px) {
+  html.platform-web body.has-dock > #app-dock {
+    background: var(--brand-dark);
+    overflow-x: auto;
+  }
+
+  html.platform-web body.has-dock .dock.dock-side {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    min-width: 100%;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+    background: transparent;
+  }
+
+  html.platform-web body.has-dock .dock-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+
+  html.platform-web body.has-dock .dock-label {
+    display: none;
+  }
+
+  html.platform-web body.has-dock .dock.dock-side button,
+  html.platform-web body.has-dock .dock.dock-side .dock-link {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: auto;
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.82);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  html.platform-web body.has-dock .dock.dock-side button[aria-selected="true"] {
+    background: white;
+    color: var(--brand-dark);
+  }
+}
+
+html.platform-web .router-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+html.platform-web .router-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+}
+
+html.platform-web .router-line-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+html.platform-web .router-line-main strong {
+  display: block;
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+html.platform-web .router-line-main .meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.platform-web .router-line-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+html.platform-web .router-line-actions button {
+  width: auto;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+html.platform-web .router-line-edit {
+  margin: 0;
+}
+
+html.platform-web .router-radar {
+  position: relative;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+}
+
+html.platform-web .router-radar i,
+html.platform-web .router-sweep {
+  position: absolute;
+  border-radius: 50%;
+}
+
+html.platform-web .router-radar i {
+  inset: 13px;
+  background: #9aabba;
+}
+
+html.platform-web .router-sweep {
+  inset: 2px;
+  background: conic-gradient(from 0deg, transparent 0 250deg, rgba(27, 79, 134, 0.08) 300deg, rgba(27, 79, 134, 0.85) 360deg);
+  opacity: 0;
+  -webkit-mask: radial-gradient(circle, transparent 42%, #000 46%);
+  mask: radial-gradient(circle, transparent 42%, #000 46%);
+}
+
+html.platform-web .router-line.is-run {
+  border-color: #b9cfe4;
+}
+
+html.platform-web .router-line.is-run .router-radar i {
+  background: var(--brand);
+  animation: router-core 1.05s ease-in-out infinite;
+}
+
+html.platform-web .router-line.is-run .router-sweep {
+  opacity: 1;
+  animation: router-sweep 1.15s linear infinite;
+}
+
+html.platform-web .router-line.is-run .router-radar::before,
+html.platform-web .router-line.is-run .router-radar::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 2px solid rgba(27, 79, 134, 0.45);
+  border-radius: 50%;
+  animation: router-ping 1.5s ease-out infinite;
+}
+
+html.platform-web .router-line.is-run .router-radar::after {
+  animation-delay: 0.7s;
+}
+
+html.platform-web .router-line.is-ok {
+  border-color: #b7e0cb;
+  animation: router-ok 0.7s ease-out;
+}
+
+html.platform-web .router-line.is-ok .router-radar i {
+  background: var(--sell);
+}
+
+html.platform-web .router-line.is-ok .router-radar::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 2px solid rgba(13, 122, 75, 0.55);
+  border-radius: 50%;
+  animation: router-ping 0.8s ease-out 1;
+}
+
+html.platform-web .router-line.is-err {
+  border-color: #efc8c8;
+  animation: router-shake 0.4s ease-in-out;
+}
+
+html.platform-web .router-line.is-err .router-radar i {
+  background: var(--danger);
+}
+
+@keyframes router-sweep {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes router-ping {
+  0% { transform: scale(0.45); opacity: 0.8; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+
+@keyframes router-core {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.72); }
+}
+
+@keyframes router-ok {
+  0% { box-shadow: inset 0 0 0 0 rgba(13, 122, 75, 0.2); }
+  40% { box-shadow: inset 0 0 0 2px rgba(13, 122, 75, 0.28); }
+  100% { box-shadow: inset 0 0 0 0 rgba(13, 122, 75, 0); }
+}
+
+@keyframes router-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.platform-web .router-line.is-run .router-radar i,
+  html.platform-web .router-line.is-run .router-sweep,
+  html.platform-web .router-line.is-run .router-radar::before,
+  html.platform-web .router-line.is-run .router-radar::after,
+  html.platform-web .router-line.is-ok,
+  html.platform-web .router-line.is-ok .router-radar::before,
+  html.platform-web .router-line.is-err {
+    animation: none;
+  }
+}
+
+@media (max-width: 899px) {
+  html.platform-web .router-line {
+    flex-wrap: wrap;
+  }
+
+  html.platform-web .router-line-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

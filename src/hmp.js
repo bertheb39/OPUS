@@ -40,10 +40,15 @@ export function validateResellerName(name) {
   return '';
 }
 
+function randomBelow(max) {
+  const values = crypto.getRandomValues(new Uint32Array(1));
+  return values[0] % max;
+}
+
 export function generateResellerCode(usedCodes) {
   const used = new Set((usedCodes || []).map((code) => String(code)));
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const code = String(100 + Math.floor(Math.random() * 900));
+    const code = String(100 + randomBelow(900));
     if (!used.has(code)) return code;
   }
   let code = 1000;
@@ -115,8 +120,8 @@ const DIGITS = '23456789';
 
 export function generateTicketCode() {
   let code = '';
-  for (let i = 0; i < 3; i += 1) code += LETTERS[Math.floor(Math.random() * LETTERS.length)];
-  for (let i = 0; i < 3; i += 1) code += DIGITS[Math.floor(Math.random() * DIGITS.length)];
+  for (let i = 0; i < 3; i += 1) code += LETTERS[randomBelow(LETTERS.length)];
+  for (let i = 0; i < 3; i += 1) code += DIGITS[randomBelow(DIGITS.length)];
   return code;
 }
 

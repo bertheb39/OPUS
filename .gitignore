@@ -5,6 +5,10 @@ android/app/build/
 android/.gradle/
 *.apk
 *.exe
+*.aab
+*.jks
+*.keystore
+google-services.json
 Tickets-sauvegarde.json
 public/google-client.js
 public/firebase-client.js
@@ -13,3 +17,5 @@ Thumbs.db
 *.log
 .idea/
 .vscode/
+client_secret_*.json
+.firebase/

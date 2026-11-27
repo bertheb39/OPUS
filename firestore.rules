@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Opérateur OPUS : connecté via Firebase Auth (panneau licence admin).
+    function op() {
+      return request.auth != null;
+    }
+
+    // Offres affichées publiquement dans l'app.
+    match /plans/{doc} {
+      allow read: if true;
+      allow write: if op();
+    }
+
+    match /licenses/{code} {
+      // Lecture par code exact : pas d'énumération possible.
+      allow get: if true;
+      allow list: if op();
+      // La seule licence auto-créée côté client est la fondatrice.
+      allow create: if op() || (
+        code == 'HT-FONDATEUR-001'
+        && request.resource.data.status == 'active'
+        && request.resource.data.keys().hasOnly([
+          'clientName', 'phone', 'plan', 'status', 'startsAt', 'endsAt', 'deviceId', 'notes'
+        ])
+      );
+      // Le client ne peut que lier son appareil, sur un slot libre.
+      allow update: if op() || (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId'])
+        && (
+          !resource.data.keys().hasAny(['deviceId'])
+          || resource.data.deviceId == ''
+          || resource.data.deviceId == request.resource.data.deviceId
+        )
+      );
+      allow delete: if op();
+    }
+
+    match /workspaces/{id} {
+      allow get: if true;
+      allow list: if op();
+      allow create: if request.resource.data.keys().hasOnly([
+        'code', 'clientName', 'phone', 'plan', 'status', 'endsAt', 'deviceId', 'seenAt', 'quotaKeep'
+      ]);
+      // 'removed' reste réservé à l'opérateur (révocation).
+      allow update: if op() || request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly([
+          'code', 'clientName', 'phone', 'plan', 'status', 'endsAt', 'deviceId', 'seenAt', 'quotaKeep'
+        ]);
+      allow delete: if op();
+    }
+
+    match /license_lookups/{id} {
+      allow get: if true;
+      allow list: if op();
+      allow create: if request.resource.data.keys().hasOnly(['code', 'clientName', 'phone']);
+      allow update: if op() || request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['code', 'clientName', 'phone']);
+      allow delete: if op();
+    }
+
+    match /password_resets/{code} {
+      allow get: if true;
+      allow list: if op();
+      // L'autorisation vient uniquement de l'opérateur (chemin authentifié).
+      allow create: if op();
+      // Le client peut seulement marquer le reset comme consommé.
+      allow update: if op() || request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['used']);
+      allow delete: if op();
+    }
+
+    match /license_requests/{id} {
+      allow get: if true;
+      allow list: if op();
+      allow create: if id.matches('^req-[a-z0-9]+$')
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly([
+          'clientName', 'phone', 'plan', 'months', 'extraMonths', 'status', 'createdAt',
+          'deviceId', 'currentCode', 'upgrade', 'upgradeDue', 'upgradeEndsAt', 'proof', 'payName'
+        ]);
+      allow update: if op();
+      allow delete: if op();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

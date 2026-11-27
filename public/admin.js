@@ -31,6 +31,7 @@ const state = {
   recettes: null,
   recettesView: 'resellers',
   moneySyncing: false,
+  moneyProgress: null,
   licenseClients: [],
   licensePlans: [],
   licenseRequests: [],
@@ -38,6 +39,7 @@ const state = {
   error: '',
   busy: false,
   busyAction: '',
+  routerPing: null,
   loading: false,
   editingRouterId: 0,
   lotOpen: 0,
@@ -184,20 +186,12 @@ function renderRouters() {
   const listed = state.scopeRouterId
     ? state.routers.filter((router) => router.id === state.scopeRouterId)
     : state.routers;
-  const cards = listed.map((router) => {
-    const editing = state.editingRouterId === router.id;
-    return `
-      <article class="card">
-        <h2>${esc(router.name)}</h2>
-        ${routerParked(router.id) ? '<p class="meta">Hors offre — communication coupée. La configuration reste.</p>' : ''}
-        <p class="meta">${esc(router.host)}${router.admin_host ? ` · VPN ${esc(router.admin_host)}` : ''} · ${esc(router.username)}</p>
-        <div class="actions">
-          <button type="button" data-action="test-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>${state.busy && state.busyAction === `test-${router.id}` ? 'Test…' : 'Tester'}</button>
-          <button type="button" data-action="sync-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>Forfaits</button>
-          <button type="button" class="btn-quiet" data-action="edit-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Modifier</button>
-          <button type="button" class="btn-danger" data-action="delete-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Supprimer</button>
-        </div>
-        ${editing ? `
+  const routerActions = (router) => `
+        <button type="button" data-action="test-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>${state.busy && state.busyAction === `test-${router.id}` ? 'Test…' : 'Tester'}</button>
+        <button type="button" data-action="sync-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>Forfaits</button>
+        <button type="button" class="btn-quiet" data-action="edit-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Modifier</button>
+        <button type="button" class="btn-danger" data-action="delete-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Supprimer</button>`;
+  const routerEditForm = (router) => `
           <form data-form="edit-router" data-id="${router.id}" class="stack">
             <label>Nom</label>
             <input name="name" value="${esc(router.name)}" required>
@@ -214,11 +208,66 @@ function renderRouters() {
               <button type="submit">Enregistrer</button>
               <button type="button" class="btn-quiet" data-action="cancel-edit">Annuler</button>
             </div>
-          </form>
-        ` : ''}
+          </form>`;
+  const cards = listed.map((router) => {
+    const editing = state.editingRouterId === router.id;
+    return `
+      <article class="card">
+        <h2>${esc(router.name)}</h2>
+        ${routerParked(router.id) ? '<p class="meta">Hors offre — communication coupée. La configuration reste.</p>' : ''}
+        <p class="meta">${esc(router.host)}${router.admin_host ? ` · VPN ${esc(router.admin_host)}` : ''} · ${esc(router.username)}</p>
+        <div class="actions">
+          ${routerActions(router)}
+        </div>
+        ${editing ? routerEditForm(router) : ''}
       </article>
     `;
   }).join('');
+  const lines = listed.map((router) => {
+    const editing = state.editingRouterId === router.id;
+    const ping = state.routerPing && Number(state.routerPing.id) === Number(router.id) ? state.routerPing.status : '';
+    const pingClass = ping === 'run' ? ' is-run' : ping === 'ok' ? ' is-ok' : ping === 'err' ? ' is-err' : '';
+    return `
+      <div class="router-line${pingClass}">
+        <span class="router-radar" aria-hidden="true"><span class="router-sweep"></span><i></i></span>
+        <div class="router-line-main">
+          <strong>${esc(router.name)}</strong>
+          <span class="meta">${esc(router.host)}${router.admin_host ? ` · VPN ${esc(router.admin_host)}` : ''} · ${esc(router.username)}</span>
+          ${routerParked(router.id) ? '<span class="meta">Hors offre — communication coupée</span>' : ''}
+        </div>
+        <div class="router-line-actions">
+          ${routerActions(router)}
+        </div>
+      </div>
+      ${editing ? `<section class="card router-line-edit">${routerEditForm(router)}</section>` : ''}
+    `;
+  }).join('');
+
+  if (webPlatform()) {
+    return `
+    <section class="card">
+      <h2>Routeur</h2>
+      ${typeof licenseRights === 'function' && state.routers.length >= licenseRights().maxRouters
+        ? `<p class="meta">Plafond atteint : ${esc(licenseRights().maxRouters)} routeur(s) sur cette offre.</p>`
+        : `<form data-form="router" class="stack">
+        <label>Nom</label>
+        <input name="name" required placeholder="HORIZON TEAM">
+        <label>Adresse locale (Wi-Fi)</label>
+        <input name="host" required placeholder="192.168.88.1" inputmode="decimal">
+        <label>Adresse VPN (admin)</label>
+        <input name="admin_host" placeholder="nom-ou-ip:port">
+        <label>Utilisateur API</label>
+        <input name="username" required autocomplete="off">
+        <label>Mot de passe API</label>
+        ${passwordField({ name: 'password', autocomplete: 'new-password', required: true })}
+        <button type="submit">Enregistrer</button>
+      </form>`}
+    </section>
+    <div class="router-lines">
+      ${lines || '<p class="meta">Aucun routeur.</p>'}
+    </div>
+  `;
+  }
 
   return `
     <section class="card">
@@ -257,6 +306,47 @@ function renderRouters() {
     ${renderCurrency()}
     ${renderBackup()}
     ${cards || '<p class="meta">Aucun routeur.</p>'}
+  `;
+}
+
+function renderSettings() {
+  const mode = reachMode();
+  return `
+    <section class="card">
+      <h2>Connexion</h2>
+      <form data-form="reach" class="stack">
+        <label>Joindre via</label>
+        <select name="mode">
+          <option value="auto" ${mode === 'auto' ? 'selected' : ''}>Auto (local puis VPN)</option>
+          <option value="local" ${mode === 'local' ? 'selected' : ''}>Adresse locale seulement</option>
+          <option value="distant" ${mode === 'distant' ? 'selected' : ''}>VPN seulement</option>
+        </select>
+        <p class="help">Auto essaie le Wi‑Fi puis le VPN. À distance, choisissez « VPN seulement » si le local reste lent à échouer.</p>
+        <button type="submit">Enregistrer</button>
+      </form>
+    </section>
+    ${renderAdminPassword()}
+    ${renderCurrency()}
+    ${renderBackup()}
+  `;
+}
+
+function renderAutoAssign() {
+  const included = new Set((state.autoAssignIds || []).map(Number));
+  const items = scopedResellers().filter((item) => item.active).map((item) => `
+          <label class="check-line">
+            <input type="checkbox" name="resellerIds" value="${esc(item.id)}" ${included.has(Number(item.id)) ? 'checked' : ''}>
+            ${esc(item.hmpName)} · ${esc((item.saleKeywords || []).join(', ') || 'sans mot-clé')} · ${esc(item.routerName || '')}
+          </label>`).join('');
+  return `
+    <section class="card">
+      <h2>Attribution automatique</h2>
+      <p class="meta">Un ticket libre dont le commentaire porte le nom ou un mot-clé d’un seul revendeur lui est attribué automatiquement, anciens tickets et nouveaux. Le routeur fait le travail toutes les 2 minutes, même app fermée.</p>
+      <form data-form="auto-assign" class="stack">
+        ${items || '<p class="meta">Aucun revendeur actif.</p>'}
+        <button type="submit">Enregistrer</button>
+      </form>
+    </section>
   `;
 }
 
@@ -330,12 +420,12 @@ function renderResellers() {
           <h2>${esc(reseller.hmpName)}</h2>
           <span class="meta">${resellerParked(reseller.id) ? 'hors offre' : (reseller.active ? 'actif' : 'off')}</span>
         </div>
-        ${resellerParked(reseller.id) ? '<p class="meta">Hors offre — communication coupée. Le compte reste enregistré.</p>' : ''}
+        ${webPlatform() || !resellerParked(reseller.id) ? '' : '<p class="meta">Hors offre — communication coupée. Le compte reste enregistré.</p>'}
         <p class="meta">${esc(reseller.routerName)} · ${esc(reseller.reachHost || reseller.host || '—')}</p>
         <p class="meta">Mois : ${esc(reseller.soldCount)} · ${esc(money(reseller.soldAmount))}${reseller.ratePercent == null ? '' : ` · ${esc(reseller.ratePercent)} %`}</p>
-        ${reseller.ratePercent != null ? `<p class="meta"><strong>Part ${esc(reseller.hmpName)}</strong> ${esc(money(reseller.resellerShare || 0))} · <strong>À ${esc(reseller.routerName || 'réseau')}</strong> ${esc(money(reseller.networkShare || 0))}</p>` : ''}
+        ${webPlatform() ? '' : `${reseller.ratePercent != null ? `<p class="meta"><strong>Part ${esc(reseller.hmpName)}</strong> ${esc(money(reseller.resellerShare || 0))} · <strong>À ${esc(reseller.routerName || 'réseau')}</strong> ${esc(money(reseller.networkShare || 0))}</p>` : ''}
         <p class="meta">Mots-clés : ${esc((reseller.saleKeywords || []).join(', ') || reseller.hmpName)} · Tickets ${esc(reseller.assignedCount || 0)}${reseller.handedCount ? ` (${esc(reseller.handedCount)} att.)` : ''}</p>
-        ${codes ? `<p class="meta">Codes ${esc(reseller.monthKey || '')} : ${codes}</p>` : ''}
+        ${codes ? `<p class="meta">Codes ${esc(reseller.monthKey || '')} : ${codes}</p>` : ''}`}
         ${stock}
         <div class="actions">
           <button type="button" class="btn-sell" data-action="invite-reseller" data-id="${reseller.id}" ${state.busy || resellerParked(reseller.id) ? 'disabled' : ''}>
@@ -347,12 +437,13 @@ function renderResellers() {
           <button type="button" class="${reseller.active ? 'btn-danger' : 'btn-quiet'}" data-action="toggle-reseller" data-id="${reseller.id}" data-active="${reseller.active ? '0' : '1'}">
             ${reseller.active ? 'Désactiver' : 'Réactiver'}
           </button>
+          ${webPlatform() ? `<button type="button" class="btn-quiet" data-action="edit-reseller" data-id="${reseller.id}">Modifier</button>` : ''}
           <button type="button" class="btn-danger" data-action="delete-reseller" data-id="${reseller.id}" ${state.busy ? 'disabled' : ''}>
             Supprimer
           </button>
         </div>
         ${state.lotOpen === reseller.id ? renderLot(reseller) : ''}
-        <form data-form="reseller-update" data-id="${reseller.id}" data-active="${reseller.active ? '1' : '0'}" class="stack">
+        ${webPlatform() && state.editingResellerId !== reseller.id ? '' : `<form data-form="reseller-update" data-id="${reseller.id}" data-active="${reseller.active ? '1' : '0'}" class="stack">
           <label>Nom sur le ticket</label>
           <input name="hmpName" value="${esc(reseller.hmpName)}" required autocapitalize="characters" maxlength="40">
           <label>Mots-clés des ventes</label>
@@ -365,7 +456,8 @@ function renderResellers() {
           <label>Nouveau mot de passe</label>
           ${passwordField({ name: 'password', autocomplete: 'new-password', placeholder: 'Inchangé si vide' })}
           <button type="submit">Enregistrer</button>
-        </form>
+          ${webPlatform() ? '<button type="button" class="btn-quiet" data-action="cancel-reseller-edit">Annuler</button>' : ''}
+        </form>`}
       </article>
     `;
   }).join('');
@@ -386,6 +478,7 @@ function renderResellers() {
       >
       <p class="meta">${esc(filtered.length)} / ${esc(pool.length)} affiché${filtered.length > 1 ? 's' : ''}${state.scopeRouterId ? ' sur ce routeur' : ''}</p>
     </section>
+    ${renderAutoAssign()}
     <section class="card">
       <h2>Revendeur</h2>
       ${(() => {
@@ -660,6 +753,7 @@ function renderSales() {
     : 'À reverser au réseau';
 
   return `
+    ${moneyLoadHtml('Lecture du rapport…')}
     <div class="stat-grid">
       ${statCard("Aujourd'hui", sales ? sales.today.count : null, sales ? sales.today.amount : null, { period: 'today', selected: kind === 'today' })}
       ${statCard('Ce mois', sales ? sales.month.count : null, sales ? sales.month.amount : null, { period: 'month', selected: kind === 'month' })}
@@ -695,8 +789,6 @@ function renderSales() {
         ${settlement?.missingRate ? '<p class="meta">Taux manquant sur un ou plusieurs revendeurs.</p>' : ''}
         <div class="report-line"><span>Remis en attente<span class="report-tickets">${esc(pending?.count || 0)} ticket${(pending?.count || 0) === 1 ? '' : 's'}</span></span><strong>${esc(money(pending?.amount || 0))}</strong></div>
       ` : ''}
-      ${sales?.syncWarning ? `<p class="meta">${esc(sales.syncWarning)}</p>` : ''}
-      ${state.moneySyncing ? '<p class="meta">Mise à jour depuis le routeur…</p>' : ''}
       ${rows || '<p class="meta">Aucune connexion sur cette période.</p>'}
     </section>
   `;
@@ -718,10 +810,68 @@ function renderActifs() {
         </span>
       </div>
       <p class="meta">Routeur : <strong>${esc(routerName)}</strong></p>
-      ${state.actifsWarning ? `<p class="meta">${esc(state.actifsWarning)}</p>` : ''}
       <div data-actifs-body>${actifsTableHtml(list, { admin: true })}</div>
     </section>
   `;
+}
+
+const moneyRingLength = 2 * Math.PI * 46;
+
+function moneyLoadHtml(fallback) {
+  if (!state.moneySyncing) return '';
+  const pct = Math.max(0, Math.min(100, Math.round(Number(state.moneyProgress?.pct) || 0)));
+  const label = state.moneyProgress?.label || fallback || 'Préparation';
+  const offset = (moneyRingLength * (1 - pct / 100)).toFixed(1);
+  return `
+    <div class="money-load" role="status" aria-live="polite">
+      <div class="money-load-card">
+        <div class="money-ring-wrap">
+          <svg class="money-ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="money-ring-track" cx="60" cy="60" r="46"></circle>
+            <circle class="money-ring-value" cx="60" cy="60" r="46" transform="rotate(-90 60 60)" stroke-dasharray="${moneyRingLength.toFixed(1)}" stroke-dashoffset="${offset}"></circle>
+          </svg>
+          <strong data-money-pct>${pct} %</strong>
+        </div>
+        <p data-money-level>${esc(label)}</p>
+      </div>
+    </div>
+  `;
+}
+
+function setMoneyProgress(pct, label) {
+  const next = {
+    pct: Math.max(0, Math.min(100, Math.round(pct))),
+    label,
+  };
+  state.moneyProgress = next;
+  const root = document.querySelector('.money-load');
+  if (!root) return;
+  const num = root.querySelector('[data-money-pct]');
+  const name = root.querySelector('[data-money-level]');
+  const ring = root.querySelector('.money-ring-value');
+  if (num) num.textContent = `${next.pct} %`;
+  if (name) name.textContent = label;
+  if (ring) ring.style.strokeDashoffset = (moneyRingLength * (1 - next.pct / 100)).toFixed(1);
+}
+
+let moneyCreepTimer = 0;
+
+function stopMoneyCreep() {
+  clearInterval(moneyCreepTimer);
+  moneyCreepTimer = 0;
+}
+
+function startMoneyCreep(token, from, to) {
+  stopMoneyCreep();
+  let pct = from;
+  moneyCreepTimer = setInterval(() => {
+    if (token !== moneySyncToken || pct >= to) {
+      if (token !== moneySyncToken) stopMoneyCreep();
+      return;
+    }
+    pct += 1;
+    setMoneyProgress(pct, state.moneyProgress?.label || 'Lecture du routeur');
+  }, 320);
 }
 
 function pctLabel(part, total) {
@@ -794,6 +944,7 @@ function renderRecettes() {
   `).join('');
 
   return `
+    ${moneyLoadHtml('Calcul des recettes…')}
     <section class="card">
       <h2>Recettes</h2>
       <p class="meta">Synthèse des gains (scripts MikroTik) : total, parts revendeurs et part réseau.</p>
@@ -819,7 +970,6 @@ function renderRecettes() {
         <button type="button" class="btn-quiet" data-action="export-recettes-pdf" ${data ? '' : 'disabled'}>Enregistrer le PDF</button>
       </form>
       ${data?.syncWarning ? `<p class="meta">${esc(data.syncWarning)}</p>` : ''}
-      ${state.moneySyncing ? '<p class="meta">Mise à jour depuis le routeur…</p>' : ''}
     </section>
 
     ${period ? `
@@ -855,7 +1005,40 @@ function renderRecettes() {
   `;
 }
 
+function dockItem(id, label, icon) {
+  return `
+    <button type="button" data-action="tab" data-tab="${id}" aria-selected="${state.tab === id ? 'true' : 'false'}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>
+      <span>${label}</span>
+    </button>`;
+}
+
+function dockGroup(label, items) {
+  return `<div class="dock-group"><p class="dock-label">${label}</p>${items}</div>`;
+}
+
 function dock() {
+  if (webPlatform()) {
+    const founder = typeof isFounderLicense === 'function' && isFounderLicense();
+    return `
+      <nav class="dock dock-side" aria-label="Navigation">
+        ${dockGroup('Réseau', [
+          dockItem('routers', 'Routeurs', '<rect x="4" y="8" width="16" height="10" rx="2"/><path d="M8 8V6M12 8V5M16 8V6"/>'),
+          dockItem('profiles', 'Forfaits', '<path d="M6 7h12M6 12h12M6 17h7"/>'),
+          dockItem('actifs', 'Actifs', '<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/>'),
+        ].join(''))}
+        ${dockGroup('Ventes', [
+          dockItem('resellers', 'Vendeurs', '<circle cx="12" cy="8" r="3"/><path d="M6 19c1.2-3 3.2-4.5 6-4.5S16.8 16 18 19"/>'),
+          dockItem('sales', 'Rapport', '<path d="M5 19V10M10 19V6M15 19v-6M20 19V8"/>'),
+          dockItem('recettes', 'Recettes', '<path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18" cy="18" r="2"/>'),
+          `<a class="dock-link" href="vendeur.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14l-1.2 12H6.2L5 7z"/><path d="M9 7V5h6v2"/></svg><span>Caisse</span></a>`,
+        ].join(''))}
+        ${dockGroup('Compte', [
+          founder ? dockItem('clients', 'Clients', '<circle cx="9" cy="8" r="3"/><circle cx="16" cy="9" r="2.2"/><path d="M3.8 19c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4M14 15.2c1.3-.4 2.8 0 3.8 1.3.6.8.8 1.6.8 2.5"/>') : '',
+          dockItem('settings', 'Paramètres', '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M5.8 5.8l1.4 1.4M16.8 16.8l1.4 1.4M18.2 5.8l-1.4 1.4M7.2 16.8l-1.4 1.4"/>'),
+        ].join(''))}
+      </nav>`;
+  }
   const items = [
     ['routers', 'Routeurs', '<rect x="4" y="8" width="16" height="10" rx="2"/><path d="M8 8V6M12 8V5M16 8V6"/>'],
     ['profiles', 'Forfaits', '<path d="M6 7h12M6 12h12M6 17h7"/>'],
@@ -879,7 +1062,7 @@ function dock() {
 function renderApp() {
   if (state.loading && !state.routers.length) {
     app.innerHTML = `
-      <div class="sheet">
+      <div class="sheet" data-tab="${esc(state.tab)}">
         <section class="card">
           <h2>Chargement…</h2>
           <p class="meta">Préparation des données locales.</p>
@@ -896,9 +1079,10 @@ function renderApp() {
     sales: renderSales,
     recettes: renderRecettes,
     clients: typeof renderClients === 'function' ? renderClients : () => '',
+    settings: renderSettings,
   }[state.tab]();
   const licenseCard = typeof licenseStatusCardHtml === 'function' ? licenseStatusCardHtml() : '';
-  app.innerHTML = `<div class="sheet">${licenseCard}${body}</div>`;
+  app.innerHTML = `<div class="sheet" data-tab="${esc(state.tab)}">${licenseCard}${body}</div>`;
   if (typeof placeAppDock === 'function') placeAppDock(dock());
 }
 
@@ -916,6 +1100,20 @@ function render(options = {}) {
       clientsLink.classList.toggle('is-current', state.tab === 'clients');
     }
     paintHeaderScope();
+    if (webPlatform() && state.authed) {
+      const title = document.querySelector('header strong');
+      const names = {
+        routers: 'Routeurs',
+        profiles: 'Forfaits',
+        resellers: 'Vendeurs',
+        actifs: 'Actifs',
+        sales: 'Rapport',
+        recettes: 'Recettes',
+        clients: 'Clients',
+        settings: 'Paramètres',
+      };
+      if (title && names[state.tab]) title.textContent = names[state.tab];
+    }
     if (typeof paintLicenseBadge === 'function') paintLicenseBadge();
     if (state.needsSetup) renderSetup();
     else if (state.resettingPassword && !state.authed) renderPasswordReset();
@@ -965,6 +1163,9 @@ async function loadWorkspace(options = {}) {
       state.resellers = resellers.resellers || [];
       state.resellerMonth = resellers.month;
     }),
+    api('/api/admin/auto-assign').then((auto) => {
+      state.autoAssignIds = auto.resellerIds || [];
+    }).catch(() => {}),
   ];
   // Sur Recettes : pas besoin de recharger toute la liste Rapport (sync déjà dans recettes).
   if (state.tab === 'sales') {
@@ -986,6 +1187,8 @@ async function loadWorkspace(options = {}) {
     );
   }
   await Promise.all(jobs);
+  // Sur Vendeurs : lancer tout de suite un passage d’attribution automatique.
+  if (state.tab === 'resellers' && (state.autoAssignIds || []).length) autoAssignTick();
   if (state.tab === 'sales') loadUsage();
   if (state.tab === 'recettes') await loadRecettes({ sync: syncRecettes });
   if (state.tab === 'actifs') loadActifs();
@@ -1013,12 +1216,18 @@ let moneySyncToken = 0;
 function refreshMoneyView() {
   const token = ++moneySyncToken;
   const tab = state.tab;
+  const readyLabel = tab === 'recettes' ? 'Recettes prêtes' : 'Rapport prêt';
+  let done = false;
   state.moneySyncing = true;
+  state.moneyProgress = { pct: 10, label: 'Préparation' };
   render();
   loadWorkspace({ light: true })
     .then(() => {
       if (token !== moneySyncToken || state.tab !== tab) return null;
+      setMoneyProgress(36, 'Données locales');
       render();
+      setMoneyProgress(55, 'Lecture du routeur');
+      startMoneyCreep(token, 55, 92);
       if (tab === 'recettes') return loadRecettes({ sync: true });
       return api(`/api/admin/sales?${salesQuery()}&sync=1`).then((sales) => {
         if (token !== moneySyncToken || state.tab !== 'sales') return;
@@ -1029,13 +1238,25 @@ function refreshMoneyView() {
         loadUsage();
       });
     })
+    .then(() => {
+      if (token !== moneySyncToken || state.tab !== tab) return;
+      stopMoneyCreep();
+      setMoneyProgress(100, readyLabel);
+      done = true;
+    })
     .catch((error) => {
       if (token === moneySyncToken) showToast(error.message, 'err');
     })
     .finally(() => {
-      if (token !== moneySyncToken) return;
-      state.moneySyncing = false;
-      if (state.tab === 'sales' || state.tab === 'recettes') render();
+      stopMoneyCreep();
+      const hide = () => {
+        if (token !== moneySyncToken) return;
+        state.moneySyncing = false;
+        state.moneyProgress = null;
+        if (state.tab === 'sales' || state.tab === 'recettes') render();
+      };
+      if (done) setTimeout(hide, 360);
+      else hide();
     });
 }
 
@@ -1197,10 +1418,13 @@ app.addEventListener('submit', async (event) => {
     'admin-password': 'Enregistrement du mot de passe…',
     'reset-admin': 'Réinitialisation…',
   };
+  const moneyForm = form.dataset.form === 'sales-filter' || form.dataset.form === 'recettes-filter';
   state.busy = true;
-  showAppBusy(busyLabels[form.dataset.form] || 'Traitement en cours…');
-  render();
-  restoreSheetScroll(savedTop);
+  if (!moneyForm) {
+    showAppBusy(busyLabels[form.dataset.form] || 'Traitement en cours…');
+    render();
+    restoreSheetScroll(savedTop);
+  }
   try {
     if (form.dataset.form === 'reset-admin') {
       await api('/api/admin/password/reset', { method: 'POST', body: data });
@@ -1250,7 +1474,7 @@ app.addEventListener('submit', async (event) => {
           result.count ? 4000 : 7000,
         );
       } catch (error) {
-        showToast(`Routeur enregistré. ${error.message || 'Les forfaits n’ont pas pu être lus.'}`, 'err', 8000);
+        showToast(`Routeur enregistré. ${friendlyError(error, 'Les forfaits n’ont pas pu être lus.')}`, 'err', 8000);
       }
       return;
     }
@@ -1320,16 +1544,12 @@ app.addEventListener('submit', async (event) => {
         },
       });
       const resellerId = Number(form.dataset.reseller);
-      const filter = state.lotName || '';
-      state.lot = null;
-      const assignedWord = `attribué${result.count > 1 ? 's' : ''}`;
-      const assignedNote = result.published === false
-        ? ' Le routeur n’a pas pris la liste : le téléphone se mettra à jour dès qu’il répond.'
-        : '';
-      await refresh(`${result.count} ticket${result.count > 1 ? 's' : ''} ${assignedWord}.${assignedNote}`, { fromSubmit: true });
-      if (state.lotOpen === resellerId) {
-        try { await loadResellerLots(resellerId, filter); } catch { /* la liste reste vide jusqu’au prochain filtre */ }
+      if (state.lot && state.lot.resellerId === resellerId) {
+        const picked = new Set(comments);
+        state.lot = { ...state.lot, lots: state.lot.lots.filter((item) => !picked.has(item.comment)) };
       }
+      const assignedWord = `attribué${result.count > 1 ? 's' : ''}`;
+      await refresh(`${result.count} ticket${result.count > 1 ? 's' : ''} ${assignedWord}.`, { fromSubmit: true });
       return;
     }
     if (form.dataset.form === 'lot-remove') {
@@ -1350,16 +1570,18 @@ app.addEventListener('submit', async (event) => {
         body: { resellerId: Number(form.dataset.reseller), comments },
       });
       const resellerId = Number(form.dataset.reseller);
-      const filter = state.lotName || '';
-      state.lot = null;
-      const removedWord = `retiré${result.count > 1 ? 's' : ''}`;
-      const removedNote = result.published === false
-        ? ' Le routeur n’a pas pris la liste : le téléphone se mettra à jour dès qu’il répond.'
-        : '';
-      await refresh(`${result.count} ticket${result.count > 1 ? 's' : ''} ${removedWord}.${removedNote}`, { fromSubmit: true });
-      if (state.lotOpen === resellerId) {
-        try { await loadResellerLots(resellerId, filter); } catch { /* la liste reste vide jusqu’au prochain filtre */ }
+      if (state.lot && state.lot.resellerId === resellerId) {
+        const picked = new Set(comments);
+        const held = state.resellers.find((item) => item.id === resellerId)?.assignedLots || [];
+        const known = new Set(state.lot.lots.map((item) => item.comment));
+        const freed = held
+          .filter((item) => picked.has(item.comment) && !known.has(item.comment))
+          .map((item) => ({ comment: item.comment, profiles: item.profiles || [], count: item.count }));
+        const lots = [...state.lot.lots, ...freed].sort((a, b) => a.comment.localeCompare(b.comment, 'fr'));
+        state.lot = { ...state.lot, lots };
       }
+      const removedWord = `retiré${result.count > 1 ? 's' : ''}`;
+      await refresh(`${result.count} ticket${result.count > 1 ? 's' : ''} ${removedWord}.`, { fromSubmit: true });
       return;
     }
     if (form.dataset.form === 'stock') {
@@ -1393,6 +1615,24 @@ app.addEventListener('submit', async (event) => {
       showToast('Devise enregistrée.', 'ok');
       return;
     }
+    if (form.dataset.form === 'auto-assign') {
+      // Seuls les revendeurs affichés sont modifiés ; ceux des autres routeurs gardent leur réglage.
+      const shown = new Set([...form.querySelectorAll('input[name="resellerIds"]')].map((input) => Number(input.value)));
+      const checked = [...form.querySelectorAll('input[name="resellerIds"]:checked')].map((input) => Number(input.value));
+      const kept = (state.autoAssignIds || []).map(Number).filter((id) => !shown.has(id));
+      const resellerIds = [...new Set([...checked, ...kept])];
+      const result = await api('/api/admin/auto-assign', { method: 'POST', body: { resellerIds } });
+      state.autoAssignIds = result.resellerIds || [];
+      if (result.count > 0) {
+        showToast(`${result.count} ticket(s) attribué(s) automatiquement.`, 'ok');
+        await refresh('', { light: true });
+      } else if (!state.autoAssignIds.length) {
+        showToast('Attribution automatique désactivée.', 'ok');
+      } else {
+        showToast('Enregistré. Aucun ticket libre ne correspond pour l’instant.', 'ok');
+      }
+      return;
+    }
     if (form.dataset.form === 'admin-password') {
       if (data.password !== data.confirm) {
         showToast('Les deux nouveaux mots de passe ne correspondent pas.', 'err');
@@ -1415,8 +1655,10 @@ app.addEventListener('submit', async (event) => {
   } finally {
     state.busy = false;
     hideAppBusy();
-    render();
-    restoreSheetScroll(savedTop);
+    if (!moneyForm) {
+      render();
+      restoreSheetScroll(savedTop);
+    }
   }
 });
 
@@ -1601,6 +1843,16 @@ async function onAdminClick(event) {
     render();
     return;
   }
+  if (action === 'edit-reseller') {
+    state.editingResellerId = Number(button.dataset.id);
+    render();
+    return;
+  }
+  if (action === 'cancel-reseller-edit') {
+    state.editingResellerId = 0;
+    render();
+    return;
+  }
   if (action === 'tab') {
     state.tab = button.dataset.tab;
     if (state.tab !== 'actifs') stopActifsPoll();
@@ -1758,9 +2010,15 @@ async function onAdminClick(event) {
   try {
     await runBusyRender(render, async () => {
       if (action === 'test-router') {
-        showToast('Test du routeur…', 'ok', 12000);
-        const result = await api(`/api/admin/routers/${routerId}/test`, { method: 'POST', body: {} });
-        showToast(result.identity ? `Routeur joignable : ${result.identity}` : 'Routeur joignable.', 'ok');
+        if (!webPlatform()) showToast('Test du routeur…', 'ok', 12000);
+        try {
+          const result = await api(`/api/admin/routers/${routerId}/test`, { method: 'POST', body: {} });
+          if (webPlatform()) holdRouterPing(routerId, 'ok');
+          showToast(result.identity ? `Routeur joignable : ${result.identity}` : 'Routeur joignable.', 'ok');
+        } catch (error) {
+          if (webPlatform()) holdRouterPing(routerId, 'err');
+          throw error;
+        }
         return;
       }
       if (action === 'sync-router') {
@@ -1799,6 +2057,7 @@ async function onAdminClick(event) {
       }
     }, {
       resetScroll: leavePage,
+      quiet: action === 'test-router' && webPlatform(),
       busyLabel: action === 'test-router'
         ? 'Test du routeur…'
         : action === 'sync-router'
@@ -1807,6 +2066,7 @@ async function onAdminClick(event) {
       before: () => {
         state.busy = true;
         state.busyAction = action === 'test-router' ? `test-${routerId}` : action;
+        if (action === 'test-router' && webPlatform()) state.routerPing = { id: routerId, status: 'run' };
       },
       after: () => {
         state.busy = false;
@@ -1816,6 +2076,16 @@ async function onAdminClick(event) {
   } catch (error) {
     showToast(error.message || 'Échec du test.', 'err');
   }
+}
+
+function holdRouterPing(routerId, status) {
+  const mark = { id: routerId, status };
+  state.routerPing = mark;
+  setTimeout(() => {
+    if (state.routerPing !== mark) return;
+    state.routerPing = null;
+    render();
+  }, 1700);
 }
 
 app.addEventListener('click', onAdminClick);
@@ -2206,6 +2476,22 @@ async function boot() {
         }
       }).catch(() => {});
     }, 180000);
+  }
+  clearInterval(boot.autoAssignTimer);
+  boot.autoAssignTimer = setInterval(autoAssignTick, 120000);
+}
+
+// Attribution automatique : balayage discret pendant que l’app admin est ouverte.
+async function autoAssignTick() {
+  if (!state.authed || !(state.autoAssignIds || []).length) return;
+  try {
+    const result = await api('/api/admin/auto-assign/run', { method: 'POST' });
+    if (result.count > 0) {
+      showToast(`${result.count} ticket(s) attribué(s) automatiquement.`, 'ok');
+      await refresh('', { light: true });
+    }
+  } catch {
+    // Routeur injoignable : on réessaiera au prochain passage.
   }
 }
 

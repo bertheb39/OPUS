@@ -6,16 +6,45 @@
 </head>
 <body>
   <p>Liaison Gmail…</p>
-  <script src="google-client.js?v=19"></script>
-  <script src="drive.js?v=21"></script>
   <script>
-    finishOAuth()
-      .then(() => {
-        const next = sessionStorage.getItem('opus.oauthNext') || 'admin.html';
-        sessionStorage.removeItem('opus.oauthNext');
-        location.replace(next);
-      })
-      .catch((error) => { document.body.textContent = error.message || 'La liaison Gmail a échoué.'; });
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const state = params.get('state') || '';
+      const mark = 'tickets|';
+      if (!state.startsWith(mark) || !window.opener) return;
+      let origin = '';
+      try {
+        origin = new URL(state.slice(mark.length)).origin;
+      } catch {
+        return;
+      }
+      if (origin !== state.slice(mark.length)) return;
+      window.opener.postMessage({
+        source: 'opus-google',
+        code: params.get('code') || '',
+        error: params.get('error_description') || params.get('error') || '',
+        state,
+      }, origin);
+      window.__opusGoogleBridge = true;
+      document.body.textContent = 'Retour à Tickets…';
+      window.close();
+    })();
+  </script>
+  <script src="google-client.js?v=20"></script>
+  <script src="drive.js?v=22"></script>
+  <script>
+    if (!window.__opusGoogleBridge) {
+      finishOAuth()
+        .then(() => {
+          const next = sessionStorage.getItem('opus.oauthNext') || 'admin.html';
+          sessionStorage.removeItem('opus.oauthNext');
+          location.replace(next);
+        })
+        .catch((error) => {
+          console.error('[Tickets]', error);
+          document.body.textContent = 'La liaison Gmail n’a pas abouti. Relancez-la depuis Restaurer.';
+        });
+    }
   </script>
 </body>
 </html>

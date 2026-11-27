@@ -1,6 +1,6 @@
 {
   "name": "tickets",
-  "version": "2.8.10",
+  "version": "2.8.11",
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",
@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node src/server.js",
     "preview": "node scripts/preview.mjs",
+    "web": "node src/web-server.mjs",
     "pc": "electron .",
     "pc:build": "electron-builder --win portable",
     "test": "node src/selfcheck.js",
@@ -52,11 +53,11 @@
           ]
         }
       ],
-      "artifactName": "Tickets-2.8.10.exe",
+      "artifactName": "Tickets-${version}.exe",
       "signAndEditExecutable": false
     },
     "portable": {
-      "artifactName": "Tickets-2.8.10.exe"
+      "artifactName": "Tickets-${version}.exe"
     },
     "asar": true
   },

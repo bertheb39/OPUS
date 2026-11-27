@@ -82,10 +82,15 @@ function hostEndpoint(host, port) {
   return { host: raw, port: fallback };
 }
 
+function randomBelow(max) {
+  const values = crypto.getRandomValues(new Uint32Array(1));
+  return values[0] % max;
+}
+
 function generateResellerCode(usedCodes) {
   const used = new Set((usedCodes || []).map((code) => String(code)));
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const code = String(100 + Math.floor(Math.random() * 900));
+    const code = String(100 + randomBelow(900));
     if (!used.has(code)) return code;
   }
   let code = 1000;
@@ -706,8 +711,8 @@ const DIGITS = '23456789';
 
 function generateTicketCode() {
   let code = '';
-  for (let i = 0; i < 3; i += 1) code += LETTERS[Math.floor(Math.random() * LETTERS.length)];
-  for (let i = 0; i < 3; i += 1) code += DIGITS[Math.floor(Math.random() * DIGITS.length)];
+  for (let i = 0; i < 3; i += 1) code += LETTERS[randomBelow(LETTERS.length)];
+  for (let i = 0; i < 3; i += 1) code += DIGITS[randomBelow(DIGITS.length)];
   return code;
 }
 
@@ -857,6 +862,24 @@ async function deleteOne(storeName, key) {
   await transactionDone(tx);
 }
 
+async function putMany(storeName, values) {
+  if (!values.length) return;
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readwrite');
+  const store = tx.objectStore(storeName);
+  values.forEach((value) => store.put(value));
+  await transactionDone(tx);
+}
+
+async function deleteMany(storeName, keys) {
+  if (!keys.length) return;
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readwrite');
+  const store = tx.objectStore(storeName);
+  keys.forEach((key) => store.delete(key));
+  await transactionDone(tx);
+}
+
 const backupStores = ['admins', 'routers', 'profiles', 'resellers', 'stock', 'sales', 'assigned', 'app_marks', 'settings'];
 
 async function replaceDatabase(snapshot) {
@@ -872,9 +895,61 @@ async function replaceDatabase(snapshot) {
   await transactionDone(tx);
 }
 
+function readStoredJson(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function licenseRowFromSnapshot(snapshot) {
+  if (snapshot?.license?.code) return snapshot.license;
+  const rows = Array.isArray(snapshot?.settings) ? snapshot.settings : [];
+  const row = rows.find((item) => item && item.id === 'workspace-license' && item.code);
+  return row || null;
+}
+
+function applySnapshotLicense(snapshot) {
+  const license = licenseRowFromSnapshot(snapshot);
+  const shared = snapshot?.workspaceLicense?.code ? snapshot.workspaceLicense : license;
+  const deviceId = String(snapshot?.deviceId || license?.deviceId || '');
+  const workspaceId = String(
+    license?.workspaceId || snapshot?.workspaceId || shared?.workspaceId || '',
+  );
+  if (deviceId) localStorage.setItem('opus.deviceId', deviceId);
+  if (workspaceId) localStorage.setItem('opus.workspaceId', workspaceId);
+  if (shared?.code) {
+    localStorage.setItem('opus.workspaceLicense', JSON.stringify({
+      code: shared.code,
+      clientName: shared.clientName || '',
+      plan: shared.plan || '',
+      status: shared.status || '',
+      endsAt: shared.endsAt || '',
+      workspaceId,
+      checkedAt: Date.now(),
+      quotaKeep: shared.quotaKeep || '',
+    }));
+  }
+  if (license?.code) {
+    localStorage.setItem('opus.license', JSON.stringify({
+      ...license,
+      workspaceId: workspaceId || license.workspaceId || '',
+      checkedAt: Date.now(),
+    }));
+    if (!license.deviceId && !snapshot?.deviceId) {
+      localStorage.setItem('opus.adoptBoundDevice', String(license.code));
+    }
+  }
+}
+
 async function exportSnapshot() {
   const snapshot = { opus: 1, savedAt: new Date().toISOString() };
   snapshot.currency = localStorage.getItem('opus.currency') || 'XOF';
+  snapshot.license = readStoredJson('opus.license');
+  snapshot.workspaceLicense = readStoredJson('opus.workspaceLicense');
+  snapshot.deviceId = localStorage.getItem('opus.deviceId') || '';
+  snapshot.workspaceId = localStorage.getItem('opus.workspaceId') || '';
   for (const name of backupStores) snapshot[name] = await getAll(name);
   return snapshot;
 }
@@ -897,6 +972,7 @@ async function importSnapshot(snapshot) {
   });
   const currency = String(snapshot.currency || '');
   if (['XOF', 'CDF', 'EUR', 'USD'].includes(currency)) localStorage.setItem('opus.currency', currency);
+  applySnapshotLicense(snapshot);
   writeSession({ type: 'admin', id: snapshot.admins[0].id });
 }
 
@@ -1466,6 +1542,44 @@ function routerPlugin() {
   return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.RouterOs;
 }
 
+function readWebAccess() {
+  try {
+    const data = JSON.parse(sessionStorage.getItem('opus.webAccess') || 'null');
+    if (!data?.token) return null;
+    return {
+      token: String(data.token),
+      origin: String(data.origin || '').replace(/\/$/, ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function captureWebAccess() {
+  const params = new URLSearchParams(location.search);
+  const token = String(params.get('acces') || '').trim();
+  if (!token) return;
+  const origin = String(params.get('pont') || '').trim().replace(/\/$/, '');
+  sessionStorage.setItem('opus.webAccess', JSON.stringify({ token, origin }));
+  params.delete('acces');
+  params.delete('pont');
+  const next = params.toString();
+  history.replaceState(null, '', `${location.pathname}${next ? `?${next}` : ''}${location.hash}`);
+}
+
+function webApiUrl(path) {
+  const access = readWebAccess();
+  if (access?.origin) return `${access.origin}${path}`;
+  return path;
+}
+
+function webApiHeaders(extra = {}) {
+  const headers = { ...extra };
+  const access = readWebAccess();
+  if (access?.token) headers.Authorization = `Bearer ${access.token}`;
+  return headers;
+}
+
 async function routerRunOnce(router, commands, timeoutMs) {
   const plugin = routerPlugin();
   const endpoint = hostEndpoint(router.host, router.port);
@@ -1491,9 +1605,9 @@ async function routerRunOnce(router, commands, timeoutMs) {
   }
   let response;
   try {
-    response = await fetch('/api/router', {
+    response = await fetch(webApiUrl('/api/router'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: webApiHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         host: endpoint.host,
         port: endpoint.port,
@@ -1509,6 +1623,11 @@ async function routerRunOnce(router, commands, timeoutMs) {
     throw error;
   }
   const payload = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    const error = new Error(payload.error || 'Le serveur web refuse l’accès. Rouvrez le lien affiché au démarrage.');
+    error.code = 'NETWORK';
+    throw error;
+  }
   if (!response.ok) {
     const error = new Error(payload.error || 'Impossible de joindre le routeur.');
     if (/refusée|refusé/i.test(error.message)) error.code = 'TRAP';
@@ -1738,9 +1857,11 @@ function commentMarksAppSale(comment) {
   return /^AP>/i.test(String(comment || '').trim());
 }
 
+// Commentaire routeur gardé tel quel (vc-…) : le script On Login de Hotspot Manager Pro
+// ne crée le journal de vente que pour les commentaires vc/up. La marque « vendu dans l’app »
+// est stockée dans app_marks (rememberAppSale), pas dans le commentaire.
 function appSaleComment(comment) {
-  const clean = stripAppCommentMark(comment);
-  return clean ? `AP>${clean}` : 'AP>';
+  return stripAppCommentMark(comment);
 }
 
 function commentMatchesName(comment, name) {
@@ -1823,6 +1944,232 @@ const ASSIGN_CHUNK_CHARS = 2800;
 const manifestPublishAt = new Map();
 const manifestPublishQueue = new Map();
 
+// Attribution automatique (réglage global de l’admin) : un ticket libre dont le
+// commentaire porte le nom ou un mot-clé d’UN SEUL revendeur du routeur lui est
+// attribué. Ambigu (plusieurs revendeurs) ou déjà attribué : on ne touche pas.
+let autoAssignRunning = null;
+
+// Réglage : revendeurs inclus + empreinte des scripts installés par routeur.
+async function autoAssignConfig() {
+  const row = await getOne('settings', 'auto-assign');
+  const resellerIds = Array.isArray(row && row.resellerIds)
+    ? row.resellerIds.map(Number).filter(Boolean)
+    : [];
+  const routers = row && row.routers && typeof row.routers === 'object' ? { ...row.routers } : {};
+  return { resellerIds, routers };
+}
+
+async function saveAutoAssignConfig(config) {
+  await putOne('settings', { id: 'auto-assign', resellerIds: config.resellerIds, routers: config.routers });
+}
+
+const AUTO_RUN_SCRIPT = 'opus-auto-run';
+const AUTO_SCHEDULER = 'opus-auto-assign';
+const AUTO_MARK = 'OPUS-AUTO';
+// Incrémenter quand le texte des scripts routeur change : force la réinstallation.
+const AUTO_SCRIPT_VERSION = 2;
+
+function autoRuleBase(resellerId) {
+  return `opus-auto-${Number(resellerId) || 0}`;
+}
+
+function autoLotsBase(resellerId) {
+  return `opus-lots-${Number(resellerId) || 0}-auto`;
+}
+
+// Mot-clé utilisable dans un script RouterOS : sans guillemets ni caractères spéciaux.
+function autoRouterKey(value) {
+  return commentKey(value).replace(/[\\"$\[\]{};\r\n\t]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+// Clés d’un revendeur : son nom et ses mots-clés, sauf ceux partagés avec un autre revendeur du routeur.
+function autoRouterKeys(reseller, routerResellers) {
+  const others = new Set();
+  routerResellers.forEach((item) => {
+    if (Number(item.id) === Number(reseller.id)) return;
+    resellerSaleLabels(item).forEach((label) => others.add(autoRouterKey(label)));
+  });
+  const keys = resellerSaleLabels(reseller)
+    .map(autoRouterKey)
+    .filter((key) => key && !others.has(key));
+  return [...new Set(keys)];
+}
+
+// Script RouterOS par revendeur : relit les tickets du routeur et écrit la liste
+// des commentaires libres qui correspondent (même règle que l’app).
+function autoRuleSource(resellerId, keys) {
+  const list = keys.map((key) => `"${key}"`).join(';');
+  return [
+    `# ${AUTO_MARK} revendeur ${Number(resellerId)} : genere par Tickets, ne pas modifier`,
+    `:local keys {${list}}`,
+    `:local out "#${AUTO_MARK}\\n"`,
+    ':foreach u in=[/ip hotspot user find] do={',
+    ':local c [/ip hotspot user get $u comment]',
+    ':local bi [/ip hotspot user get $u bytes-in]',
+    ':local bo [/ip hotspot user get $u bytes-out]',
+    ':local up [:tostr [/ip hotspot user get $u uptime]]',
+    ':if (($bi = 0) and ($bo = 0) and (($up = "0s") or ($up = "00:00:00") or ($up = "")) and ([:pick $c 0 3] != "AP>")) do={',
+    ':foreach k in=$keys do={',
+    ':local L [:len $c]',
+    ':local K [:len $k]',
+    ':if (($c = $k) or (($L > $K) and ([:pick $c ($L - $K - 1) $L] = ("-" . $k)))) do={',
+    ':set out ($out . "#" . $c . "\\n")',
+    '}',
+    '}',
+    '}',
+    '}',
+    `/system script set [find name="${autoLotsBase(resellerId)}"] source=$out`,
+  ].join('\n');
+}
+
+function autoRunSource(resellerIds) {
+  return resellerIds
+    .map((id) => `:do { /system script run ${autoRuleBase(id)} } on-error={}`)
+    .join('\n');
+}
+
+async function installAutoAssignOnRouter(router, rules) {
+  const listed = await routerRun(router, [[
+    '/system/script/print',
+    `?comment=${AUTO_MARK}`,
+    '=.proplist=.id,name',
+  ]], 15000);
+  const existing = new Map((listed[0]?.rows || []).map((row) => [row.name, row['.id']]));
+  const commands = [];
+  const wanted = new Set();
+  const put = (name, source) => {
+    const id = existing.get(name);
+    if (id) commands.push(['/system/script/set', `=.id=${id}`, `=source=${source}`]);
+    else commands.push(['/system/script/add', `=name=${name}`, `=source=${source}`, `=comment=${AUTO_MARK}`]);
+  };
+  rules.forEach((rule) => {
+    const rulesName = autoRuleBase(rule.resellerId);
+    const lotsName = autoLotsBase(rule.resellerId);
+    wanted.add(rulesName);
+    wanted.add(lotsName);
+    put(rulesName, autoRuleSource(rule.resellerId, rule.keys));
+    if (!existing.has(lotsName)) {
+      commands.push(['/system/script/add', `=name=${lotsName}`, `=source=#${AUTO_MARK}`, `=comment=${AUTO_MARK}`]);
+    }
+  });
+  if (rules.length) {
+    wanted.add(AUTO_RUN_SCRIPT);
+    put(AUTO_RUN_SCRIPT, autoRunSource(rules.map((rule) => rule.resellerId)));
+  }
+  existing.forEach((id, name) => {
+    if (!wanted.has(name)) commands.push(['/system/script/remove', `=.id=${id}`]);
+  });
+  const sched = await routerRun(router, [[
+    '/system/scheduler/print',
+    `?name=${AUTO_SCHEDULER}`,
+    '=.proplist=.id',
+  ]], 15000);
+  const schedId = (sched[0]?.rows || [])[0]?.['.id'];
+  if (rules.length) {
+    const words = ['=interval=2m', `=on-event=/system script run ${AUTO_RUN_SCRIPT}`, '=start-time=startup'];
+    if (schedId) commands.push(['/system/scheduler/set', `=.id=${schedId}`, ...words]);
+    else commands.push(['/system/scheduler/add', `=name=${AUTO_SCHEDULER}`, ...words, `=comment=${AUTO_MARK}`]);
+  } else if (schedId) {
+    commands.push(['/system/scheduler/remove', `=.id=${schedId}`]);
+  }
+  if (commands.length) await routerRun(router, commands, 30000);
+}
+
+async function syncAutoAssignRouters(config, resellers, routers) {
+  const included = new Set(config.resellerIds);
+  let changed = false;
+  for (const router of routers) {
+    const routerId = Number(router.id);
+    const onRouter = resellers.filter((item) => Number(item.router_id) === routerId);
+    const rules = onRouter
+      .filter((item) => included.has(Number(item.id)) && item.active === 1)
+      .map((item) => ({ resellerId: Number(item.id), keys: autoRouterKeys(item, onRouter) }))
+      .filter((rule) => rule.keys.length);
+    const hash = assignmentStamp([String(AUTO_SCRIPT_VERSION), JSON.stringify(rules)], []);
+    if (!rules.length && config.routers[routerId] === undefined) continue;
+    if (config.routers[routerId] === hash) continue;
+    try {
+      await installAutoAssignOnRouter(router, rules);
+      config.routers[routerId] = hash;
+      changed = true;
+    } catch {
+      // Routeur injoignable : nouvel essai au prochain passage.
+    }
+  }
+  if (changed) await saveAutoAssignConfig(config);
+}
+
+async function runAutoAssign() {
+  if (autoAssignRunning) return autoAssignRunning;
+  autoAssignRunning = (async () => {
+    const config = await autoAssignConfig();
+    const [resellers, routers, sales, assignedNow] = await Promise.all([
+      getAll('resellers'),
+      getAll('routers'),
+      getAll('sales'),
+      getAll('assigned'),
+    ]);
+    await syncAutoAssignRouters(config, resellers, routers);
+    if (!config.resellerIds.length) return { count: 0, enabled: false };
+    const included = new Set(config.resellerIds);
+    const takenIds = new Set(assignedNow.map((item) => item.id));
+    const routerIds = [...new Set(resellers
+      .filter((item) => included.has(Number(item.id)) && item.active === 1)
+      .map((item) => Number(item.router_id)))];
+    const at = new Date().toISOString();
+    const fresh = [];
+    const touched = new Set();
+    for (const routerId of routerIds) {
+      const router = routers.find((item) => Number(item.id) === routerId);
+      if (!router) continue;
+      const onRouter = resellers.filter((item) => Number(item.router_id) === routerId);
+      let rows = [];
+      let activeNames = new Set();
+      try {
+        [rows, activeNames] = await Promise.all([
+          listHotspotUsers(router),
+          activeHotspotNames(router),
+        ]);
+      } catch {
+        continue;
+      }
+      const sold = new Set(sales.filter((sale) => Number(sale.router_id) === routerId).map((sale) => sale.code));
+      const book = await exactCommentOwners(routerId);
+      for (const row of rows) {
+        if (!row.name || sold.has(row.name) || activeNames.has(row.name) || ticketConsumed(row)) continue;
+        if (commentMarksAppSale(row.comment)) continue;
+        const id = `${routerId}:${row.name}`;
+        if (takenIds.has(id)) continue;
+        const matches = onRouter.filter((item) => resellerMatchesComment(item, row.comment));
+        if (matches.length !== 1) continue;
+        const reseller = matches[0];
+        if (reseller.active !== 1 || !included.has(Number(reseller.id))) continue;
+        if (otherOwnersOf(book, row.comment, reseller.id).length) continue;
+        takenIds.add(id);
+        touched.add(Number(reseller.id));
+        fresh.push({
+          id,
+          router_id: routerId,
+          reseller_id: reseller.id,
+          name: row.name,
+          password: row.password || row.name,
+          profile: row.profile || '',
+          comment: row.comment || '',
+          assigned_at: at,
+        });
+      }
+    }
+    if (fresh.length) {
+      await putMany('assigned', fresh);
+      touched.forEach((resellerId) => publishAssignmentsLater(resellerId));
+    }
+    return { count: fresh.length, enabled: true };
+  })().finally(() => {
+    autoAssignRunning = null;
+  });
+  return autoAssignRunning;
+}
+
 function assignScriptBase(resellerId) {
   return `opus-lots-${Number(resellerId) || 0}`;
 }
@@ -1889,7 +2236,7 @@ function assignScriptPrint(name) {
   ];
 }
 
-async function readAssignmentManifest(router, resellerId) {
+async function readMainAssignmentManifest(router, resellerId) {
   const base = assignScriptBase(resellerId);
   const first = await routerRun(router, [assignScriptPrint(base)], 12000);
   const row = (first[0]?.rows || [])[0];
@@ -1909,6 +2256,28 @@ async function readAssignmentManifest(router, resellerId) {
   return {
     stamp: parsed.stamp,
     keys: [...new Set(keys)],
+  };
+}
+
+// Liste automatique écrite par le routeur (script opus-lots-<id>-auto).
+async function readAutoAssignKeys(router, resellerId) {
+  const result = await routerRun(router, [assignScriptPrint(autoLotsBase(resellerId))], 12000);
+  const source = String((result[0]?.rows || [])[0]?.source || '');
+  return source.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('#') && !line.startsWith(`#${AUTO_MARK}`))
+    .map((line) => commentKey(line.slice(1)))
+    .filter(Boolean);
+}
+
+// Fusionne la liste de l’admin et la liste automatique du routeur.
+async function readAssignmentManifest(router, resellerId) {
+  const main = await readMainAssignmentManifest(router, resellerId);
+  const auto = await readAutoAssignKeys(router, resellerId);
+  if (!main && !auto.length) return null;
+  return {
+    stamp: `${main ? main.stamp : 'none'}+${assignmentStamp(auto, [])}`,
+    keys: [...new Set([...(main ? main.keys : []), ...auto])],
   };
 }
 
@@ -1971,6 +2340,25 @@ function enqueueAssignmentPublish(resellerId) {
     if (manifestPublishQueue.get(id) === job) manifestPublishQueue.delete(id);
   });
   return job;
+}
+
+function warnAssignmentNotPublished() {
+  if (typeof showToast === 'function') {
+    showToast('Le routeur n’a pas pris la liste : le téléphone du revendeur se mettra à jour dès qu’il répond.', 'err', 5000);
+  }
+}
+
+// L’écran n’attend pas le routeur : la liste part en arrière-plan.
+function publishAssignmentsLater(resellerId) {
+  const id = Number(resellerId) || 0;
+  if (!id) return;
+  manifestPublishAt.set(id, Date.now());
+  enqueueAssignmentPublish(id)
+    .then((done) => { if (done === false) warnAssignmentNotPublished(); })
+    .catch(() => {
+      manifestPublishAt.delete(id);
+      warnAssignmentNotPublished();
+    });
 }
 
 function scheduleAssignmentPublish(resellers) {
@@ -3581,6 +3969,26 @@ async function handle(method, url, body) {
     return ok({ commentName, lots });
   }
 
+  if (method === 'GET' && path === '/api/admin/auto-assign') {
+    const config = await autoAssignConfig();
+    return ok({ resellerIds: config.resellerIds, enabled: config.resellerIds.length > 0 });
+  }
+
+  if (method === 'POST' && path === '/api/admin/auto-assign') {
+    const valid = new Set((await getAll('resellers')).map((item) => Number(item.id)));
+    const requested = Array.isArray(body.resellerIds) ? body.resellerIds : [];
+    const resellerIds = [...new Set(requested.map(Number))].filter((id) => valid.has(id));
+    const config = await autoAssignConfig();
+    await saveAutoAssignConfig({ resellerIds, routers: config.routers });
+    const result = await runAutoAssign().catch(() => ({ count: 0 }));
+    return ok({ resellerIds, enabled: resellerIds.length > 0, count: result.count || 0 });
+  }
+
+  if (method === 'POST' && path === '/api/admin/auto-assign/run') {
+    const result = await runAutoAssign().catch(() => ({ count: 0, enabled: false }));
+    return ok({ enabled: Boolean(result.enabled), count: result.count || 0 });
+  }
+
   if (method === 'POST' && path === '/api/admin/lots') {
     const reseller = await getOne('resellers', Number(body.resellerId));
     if (!reseller) return fail(404, 'Revendeur introuvable.');
@@ -3600,35 +4008,36 @@ async function handle(method, url, body) {
     } catch (error) {
       return fail(502, error.message || 'Impossible de lire les tickets.');
     }
-    const book = await exactCommentOwners(router.id);
-    const sales = await getAll('sales');
+    const [book, sales, assignedNow] = await Promise.all([
+      exactCommentOwners(router.id),
+      getAll('sales'),
+      getAll('assigned'),
+    ]);
     const sold = new Set(sales.filter((sale) => sale.router_id === router.id).map((sale) => sale.code));
-    let count = 0;
+    const takenIds = new Set(assignedNow.map((item) => item.id));
+    const at = new Date().toISOString();
+    const fresh = [];
     for (const row of rows) {
       if (!wanted.has(commentKey(row.comment)) || sold.has(row.name) || activeNames.has(row.name) || ticketConsumed(row)) continue;
       if (otherOwnersOf(book, row.comment, reseller.id).length) continue;
-      const existing = await getOne('assigned', `${router.id}:${row.name}`);
-      if (existing) continue;
-      await putOne('assigned', {
-        id: `${router.id}:${row.name}`,
+      const id = `${router.id}:${row.name}`;
+      if (takenIds.has(id)) continue;
+      takenIds.add(id);
+      fresh.push({
+        id,
         router_id: router.id,
         reseller_id: reseller.id,
         name: row.name,
         password: row.password || row.name,
         profile: row.profile || '',
         comment: row.comment || '',
-        assigned_at: new Date().toISOString(),
+        assigned_at: at,
       });
-      count += 1;
     }
-    if (!count) return fail(400, 'Aucun ticket à attribuer pour ces commentaires.');
-    let published = true;
-    try {
-      published = await enqueueAssignmentPublish(reseller.id);
-    } catch {
-      published = false;
-    }
-    return ok({ count, published });
+    if (!fresh.length) return fail(400, 'Aucun ticket à attribuer pour ces commentaires.');
+    await putMany('assigned', fresh);
+    publishAssignmentsLater(reseller.id);
+    return ok({ count: fresh.length, published: true });
   }
 
   if (method === 'POST' && path === '/api/admin/lots/retrait') {
@@ -3640,15 +4049,10 @@ async function handle(method, url, body) {
     const rows = (await getAll('assigned')).filter((item) => (
       item.reseller_id === reseller.id && wanted.has(commentKey(item.comment))
     ));
-    for (const row of rows) await deleteOne('assigned', row.id);
     if (!rows.length) return fail(400, 'Ces commentaires ne sont plus attribués.');
-    let published = true;
-    try {
-      published = await enqueueAssignmentPublish(reseller.id);
-    } catch {
-      published = false;
-    }
-    return ok({ count: rows.length, published });
+    await deleteMany('assigned', rows.map((row) => row.id));
+    publishAssignmentsLater(reseller.id);
+    return ok({ count: rows.length, published: true });
   }
 
   if (method === 'POST' && path === '/api/admin/stock') {
@@ -4226,6 +4630,8 @@ async function handle(method, url, body) {
 
   return fail(404, 'Introuvable.');
 }
+
+captureWebAccess();
 
 function noteDataChange(method, url) {
   if (method === 'GET') return;
