@@ -67,16 +67,19 @@ HTML — le cache Firebase laisse les assets 24 h.
   `license_requests` et `workspaces.removed` restreints. Reste : un code
   licence connu reste lisible ; la sécurisation complète passerait par un
   backend (Cloud Functions).
-- ✅ **Compte routeur restreint** créé sur le routeur de référence :
-  `tickets-api` (groupe `api`+`read`+`write`+`sensitive` uniquement — pas de
-  Winbox, WebFig, SSH ni gestion des utilisateurs). Voir le guide ci-dessous.
+- ✅ **Routeur de référence durci** : `admin` déplacé dans le groupe restreint
+  `tickets-api` (`api`+`read`+`write`+`sensitive` — mêmes identifiants dans
+  l'app, plus de Winbox/WebFig/SSH) ; compte propriétaire `full` séparé.
+- ✅ **Bouton « Sécuriser »** dans l'écran routeur (`POST /api/admin/routers/
+  {id}/securiser`) : fait la même chose en un clic chez n'importe quel client,
+  sans ré-inviter les vendeurs — crée `tickets-owner` (full) + dégrade
+  l'utilisateur API.
 - ✅ Codes tickets/revendeurs générés via `crypto.getRandomValues`.
 
 **Reste à faire :**
 
-1. **Couper `admin`** côté routeur une fois les revendeurs ré-invités
-   (changer son mot de passe) + restreindre le service API aux sous-réseaux
-   connus (`/ip/service/set api address=…`).
+1. Restreindre le service API aux sous-réseaux connus
+   (`/ip/service/set api address=…`) — facultatif, par routeur.
 2. **API RouterOS en clair** (port 8728). Le support TLS (api-ssl, port 8729)
    nécessite `SSLSocket` dans `RouterOsClient` et `tls.connect` dans
    `src/mikrotik.js` + configuration côté routeur.
@@ -92,34 +95,39 @@ HTML — le cache Firebase laisse les assets 24 h.
 > Tickets avec vos vendeurs.
 
 **Pourquoi ?** Quand vous invitez un vendeur, le fichier d'invitation contient
-l'utilisateur et le mot de passe du routeur. Si c'est le compte `admin`, un
-vendeur curieux (ou un téléphone perdu) peut prendre le **contrôle total de
-votre MikroTik**. La solution : créer sur le routeur un compte limité, qui ne
-sert qu'à l'app. Même dévoilé, il ne permet ni Winbox, ni WebFig, ni SSH —
-impossible de changer les mots de passe ou les réglages du routeur.
+l'utilisateur et le mot de passe du routeur. Si c'est un compte à pouvoir
+total (`admin`), un vendeur curieux (ou un téléphone perdu) peut prendre le
+**contrôle total de votre MikroTik** : changer les mots de passe, espionner le
+réseau, tout effacer.
 
-**Étape 1 — créer le compte limité sur votre MikroTik** (via Winbox ou WebFig,
-connecté en `admin`) :
+### Méthode automatique (recommandée) — bouton « Sécuriser »
 
-1. Menu **System → Users → Groups** → bouton **+** (Ajouter) :
-   - Name : `tickets-api`
-   - Policy : cochez uniquement `api`, `read`, `write`, `sensitive`
-     (décochez tout le reste : pas `full`, pas `password`, pas `policy`)
-   - OK
-2. Menu **System → Users** → bouton **+** (Ajouter) :
-   - Name : `tickets-api`
-   - Group : `tickets-api`
-   - Password : choisissez un mot de passe long et unique, notez-le
-   - OK
+Dans l'écran administrateur, sur votre routeur : bouton **« Sécuriser »**.
+L'app fait tout elle-même, **sans ré-inviter vos vendeurs** :
 
-**Étape 2 — dans Tickets (écran administrateur)** :
+- votre utilisateur API actuel est **limité aux ventes de tickets**
+  (plus d'accès Winbox, WebFig, SSH ni réglages du routeur)
+- un **compte de secours** `tickets-owner` (accès complet) est créé : son mot
+  de passe s'affiche **une seule fois** — notez-le, c'est lui qui sert
+  désormais dans Winbox/WebFig
+- vos vendeurs gardent leurs identifiants : **rien ne change pour eux**, leurs
+  invitations restent valides
 
-3. Routeur → modifier → remplacez l'utilisateur et le mot de passe par ceux de
-   `tickets-api` → **Test** (doit passer) → **Enregistrer**.
-4. **Ré-invitez vos vendeurs** (bouton Inviter → nouveau fichier). Chaque
-   vendeur ré-importe le fichier : son app reçoit les identifiants limités.
-5. Quand tous vos vendeurs ont ré-importé : changez le mot de passe du compte
-   `admin` dans Winbox. Les anciennes invitations deviennent inutilisables.
+Si le routeur est déjà sécurisé, le bouton le détecte et ne fait rien.
+
+### Méthode manuelle (Winbox ou WebFig), si vous préférez
+
+Connecté en `admin` :
+
+1. **System → Users → +** : créez `proprio`, groupe `full`, mot de passe fort
+   unique → **testez la connexion Winbox avec `proprio` avant de continuer**
+2. **System → Users → Groups → +** : groupe `tickets-api`, cochez uniquement
+   `api`, `read`, `write`, `sensitive`
+3. **System → Users** → double-cliquez `admin` → Group : `tickets-api`
+
+Résultat identique : `admin` garde son mot de passe (les vendeurs continuent
+de fonctionner) mais n'a plus que les droits API. Vous utilisez `proprio`
+pour gérer le routeur.
 
 **Optionnel (protection renforcée)** — limiter l'API à votre réseau WiFi :
 menu **IP → Services → api** → champ *Address* → votre plage locale

@@ -189,6 +189,7 @@ function renderRouters() {
   const routerActions = (router) => `
         <button type="button" data-action="test-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>${state.busy && state.busyAction === `test-${router.id}` ? 'Test…' : 'Tester'}</button>
         <button type="button" data-action="sync-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>Forfaits</button>
+        <button type="button" data-action="secure-router" data-id="${router.id}" title="Limite l'utilisateur API aux ventes de tickets et crée un compte de secours" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>Sécuriser</button>
         <button type="button" class="btn-quiet" data-action="edit-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Modifier</button>
         <button type="button" class="btn-danger" data-action="delete-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Supprimer</button>`;
   const routerEditForm = (router) => `
@@ -1975,8 +1976,16 @@ async function onAdminClick(event) {
     }
     return;
   }
-  if (!['test-router', 'sync-router', 'delete-router', 'toggle-reseller', 'delete-reseller'].includes(action)) return;
+  if (!['test-router', 'sync-router', 'secure-router', 'delete-router', 'toggle-reseller', 'delete-reseller'].includes(action)) return;
   if (state.busy) return;
+  if (action === 'secure-router') {
+    const agreed = await showConfirm({
+      title: 'Sécuriser ce routeur ?',
+      text: 'L\'utilisateur API sera limité aux ventes de tickets (plus d\'accès Winbox/WebFig/SSH). Un compte de secours à accès complet sera créé : son mot de passe ne s\'affichera qu\'une fois.',
+      confirmLabel: 'Sécuriser',
+    });
+    if (!agreed) return;
+  }
   if (action === 'delete-router') {
     const agreed = await showConfirm({
       title: 'Supprimer ce routeur ?',
@@ -2028,6 +2037,21 @@ async function onAdminClick(event) {
         state.tab = 'profiles';
         showToast(`${result.count} forfait(s) chargé(s).`, 'ok');
         await loadWorkspace();
+        return;
+      }
+      if (action === 'secure-router') {
+        const result = await api(`/api/admin/routers/${routerId}/securiser`, { method: 'POST', body: {} });
+        if (!result.changed) {
+          showToast('Ce routeur est déjà sécurisé.', 'ok');
+          return;
+        }
+        showToast('Routeur sécurisé.', 'ok');
+        await showConfirm({
+          title: 'Compte de secours créé',
+          text: `L'utilisateur API est maintenant limité aux ventes. Pour gérer le routeur dans Winbox/WebFig, utilisez :\n\nUtilisateur : ${result.ownerUsername}\nMot de passe : ${result.ownerPassword}\n\nNotez-le maintenant : il ne sera plus affiché.`,
+          confirmLabel: 'J\'ai noté le mot de passe',
+          hideCancel: true,
+        });
         return;
       }
       if (action === 'delete-router') {
