@@ -703,6 +703,7 @@ async function showResellerInvite(invite) {
       ${summary ? `<p class="meta">${esc(summary)}</p>` : ''}
       ${meta && lots === 0 && stockTotal === 0 ? '<p class="meta">Aucun lot ni stock dans ce code : attribuez d’abord des lots (ou ajoutez du stock), puis renvoyez l’invitation.</p>' : ''}
       <p class="meta">Fichier ${esc(fileName)}, ${token.length.toLocaleString('fr-FR')} caractères.</p>
+      ${invite.sharedCreds ? '<p class="meta">Compte routeur partagé — un compte vendeur dédié n’a pas pu être créé (identifiants proprio inconnus ou routeur injoignable : bouton « Sécuriser »).</p>' : '<p class="meta">Compte routeur dédié vendeur-* inclus.</p>'}
       <div class="modal-actions">
         <button type="button" class="btn-sell" data-share-file>Inviter</button>
         <button type="button" class="btn-quiet" data-ok>Fermer</button>

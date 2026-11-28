@@ -1096,16 +1096,19 @@ async function buildResellerInvite(resellerId) {
   if (!router) throw new Error('Routeur du revendeur introuvable.');
 
   // Compte routeur dédié « vendeur-* » quand les identifiants proprio sont
-  // connus (nouveau mot de passe à chaque invitation) ; sinon repli sur le
-  // compte partagé — l'invitation reste valide dans les deux cas.
+  // connus (mêmes identifiants à chaque invitation tant que le compte existe) ;
+  // sinon repli sur le compte partagé — l'invitation reste valide.
   let vendeurCreds = null;
   try {
     vendeurCreds = await ensureResellerRouterUser(router, reseller);
   } catch {
     vendeurCreds = null;
   }
-  if (vendeurCreds && reseller.router_user !== vendeurCreds.username) {
+  if (vendeurCreds
+    && (reseller.router_user !== vendeurCreds.username
+      || reseller.router_pass !== vendeurCreds.password)) {
     reseller.router_user = vendeurCreds.username;
+    reseller.router_pass = vendeurCreds.password;
     await putOne('resellers', reseller);
   }
 
@@ -1216,6 +1219,7 @@ async function buildResellerInvite(resellerId) {
     name: reseller.hmp_name,
     guideText,
     shareText: guideText,
+    sharedCreds: !vendeurCreds,
     meta: {
       profiles: profiles.length,
       stockRows: stock.length,
@@ -1828,15 +1832,16 @@ function generateRouterPassword() {
   return out;
 }
 
-// Crée le compte vendeur-* si absent, ou lui génère un nouveau mot de passe
-// (chaque invitation = rotation). Renvoie {username,password} ou null si le
-// compte proprio n'est pas connu — l'invitation garde alors le compte partagé.
+// Crée le compte vendeur-* si absent ; s'il existe, réutilise les identifiants
+// déjà émis (ré-envoyer une invitation ne casse pas l'installation du vendeur).
+// Rotation seulement si le compte a été recréé ou ses identifiants perdus.
+// Renvoie {username,password} ou null si le compte proprio n'est pas connu —
+// l'invitation garde alors le compte partagé.
 async function ensureResellerRouterUser(router, reseller) {
   const owner = readRouterOwner(router.id);
   if (!owner) return null;
   const management = { ...router, username: owner.username, password: owner.password };
   const name = reseller.router_user || resellerRouterUserName(reseller);
-  const password = generateRouterPassword();
   const info = await routerRun(management, [
     ['/user/print', `?name=${name}`, '=.proplist=name'],
     ['/user/group/print', `?name=${SECURE_GROUP}`, '=.proplist=name'],
@@ -1845,12 +1850,17 @@ async function ensureResellerRouterUser(router, reseller) {
   if (!info[1].rows.length) {
     commands.push(['/user/group/add', `=name=${SECURE_GROUP}`, `=policy=${SECURE_POLICIES}`]);
   }
-  if (info[0].rows.length) {
-    commands.push(['/user/set', `=numbers=${name}`, `=password=${password}`, `=group=${SECURE_GROUP}`]);
+  const exists = info[0].rows.length > 0;
+  let password;
+  if (exists && reseller.router_pass) {
+    password = reseller.router_pass;
   } else {
-    commands.push(['/user/add', `=name=${name}`, `=group=${SECURE_GROUP}`, `=password=${password}`]);
+    password = generateRouterPassword();
+    commands.push(exists
+      ? ['/user/set', `=numbers=${name}`, `=password=${password}`, `=group=${SECURE_GROUP}`]
+      : ['/user/add', `=name=${name}`, `=group=${SECURE_GROUP}`, `=password=${password}`]);
   }
-  await routerRun(management, commands, 20000);
+  if (commands.length) await routerRun(management, commands, 20000);
   return { username: name, password };
 }
 
