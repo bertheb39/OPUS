@@ -225,6 +225,59 @@ public class RouterOsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void consumeOpenedInvite(PluginCall call) {
+        android.app.Activity activity = getActivity();
+        if (activity == null || getContext() == null) {
+            call.resolve(new JSObject());
+            return;
+        }
+        Intent intent = activity.getIntent();
+        Uri data = intent != null ? intent.getData() : null;
+        if (intent == null || data == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+            call.resolve(new JSObject());
+            return;
+        }
+        intent.setData(null);
+        intent.setAction(Intent.ACTION_MAIN);
+        pool.execute(() -> {
+            JSObject result = new JSObject();
+            try (java.io.InputStream stream = getContext().getContentResolver().openInputStream(data)) {
+                if (stream == null) {
+                    call.resolve(new JSObject());
+                    return;
+                }
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int total = 0;
+                int read;
+                while ((read = stream.read(chunk)) > 0) {
+                    total += read;
+                    if (total > 8 * 1024 * 1024) {
+                        call.resolve(new JSObject());
+                        return;
+                    }
+                    buffer.write(chunk, 0, read);
+                }
+                result.put("text", buffer.toString("UTF-8"));
+                call.resolve(result);
+            } catch (Exception error) {
+                call.resolve(new JSObject());
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) {
+            return;
+        }
+        android.app.Activity activity = getActivity();
+        if (activity != null) activity.setIntent(intent);
+        notifyListeners("inviteOpened", new JSObject());
+    }
+
+    @PluginMethod
     public void shareText(PluginCall call) {
         String text = call.getString("text", "");
         String title = call.getString("title", "Partager");

@@ -21,7 +21,7 @@ function renderInvite() {
   app.innerHTML = `
     <section class="card card-auth">
       <h1>Invitation</h1>
-      <p class="help">Ouvrez le fichier .txt reçu de l’administration. Il contient le code.</p>
+      <p class="help">Sur Android, touchez simplement le fichier d’invitation reçu dans WhatsApp. Sinon, ouvrez le fichier .opusinvite reçu de l’administration.</p>
       <button class="btn-sell btn-block" type="button" data-action="invite-file" ${busy ? 'disabled' : ''}>Ouvrir le fichier reçu</button>
       <input id="invite-file" type="file" hidden>
       <form data-form="invite">
@@ -83,6 +83,53 @@ function extractInviteToken(raw) {
   const match = text.match(/OPUS1(?:\.gz)?\.[A-Za-z0-9_-]+/);
   return match ? match[0] : text.trim();
 }
+
+async function acceptInviteText(raw, emptyMessage) {
+  const token = extractInviteToken(raw);
+  if (!/^OPUS1(?:\.gz)?\./i.test(token)) {
+    throw new Error(emptyMessage || 'Ce fichier ne contient pas de code OPUS1.');
+  }
+  const result = await api('/api/invite/accept', { method: 'POST', body: { token } });
+  needsSetup = false;
+  busy = false;
+  renderEnter({ setup: false });
+  const lots = Number(result.assigned) || 0;
+  const stock = Number(result.stock) || 0;
+  const detail = lots || stock
+    ? ` (${lots} lot${lots > 1 ? 's' : ''}${stock ? `, stock ${stock}` : ''})`
+    : '';
+  showToast(`Compte ${result.name || 'revendeur'} prêt${detail}. Entrez votre mot de passe.`, 'ok', 4500);
+}
+
+function watchOpenedInvites() {
+  const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.RouterOs;
+  if (!plugin || !plugin.consumeOpenedInvite) return;
+  const consume = async () => {
+    if (busy) return;
+    let result;
+    try {
+      result = await plugin.consumeOpenedInvite();
+    } catch {
+      return;
+    }
+    const text = result && result.text ? String(result.text) : '';
+    if (!text) return;
+    busy = true;
+    renderInvite();
+    try {
+      await acceptInviteText(text);
+    } catch (error) {
+      showToast(error.message, 'err', 4500);
+      busy = false;
+    }
+  };
+  if (plugin.addListener) plugin.addListener('inviteOpened', consume);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) consume();
+  });
+  consume();
+}
+watchOpenedInvites();
 
 async function finishRestoreAfterGoogle() {
   busy = true;
@@ -170,20 +217,7 @@ app.addEventListener('change', async (event) => {
   input.value = '';
   busy = true;
   try {
-    const token = extractInviteToken(await file.text());
-    if (!/^OPUS1(?:\.gz)?\./i.test(token)) {
-      throw new Error('Ce fichier ne contient pas de code OPUS1.');
-    }
-    const result = await api('/api/invite/accept', { method: 'POST', body: { token } });
-    needsSetup = false;
-    busy = false;
-    renderEnter({ setup: false });
-    const lots = Number(result.assigned) || 0;
-    const stock = Number(result.stock) || 0;
-    const detail = lots || stock
-      ? ` (${lots} lot${lots > 1 ? 's' : ''}${stock ? `, stock ${stock}` : ''})`
-      : '';
-    showToast(`Compte ${result.name || 'revendeur'} prêt${detail}. Entrez votre mot de passe.`, 'ok', 4500);
+    await acceptInviteText(await file.text());
   } catch (error) {
     showToast(error.message, 'err', 4500);
     busy = false;
@@ -209,20 +243,7 @@ app.addEventListener('submit', async (event) => {
       return;
     }
     if (form.dataset.form === 'invite') {
-      const token = extractInviteToken(data.token);
-      if (!/^OPUS1(?:\.gz)?\./i.test(token)) {
-        throw new Error('Collez le code OPUS1, ou ouvrez le fichier reçu.');
-      }
-      const result = await api('/api/invite/accept', { method: 'POST', body: { token } });
-      needsSetup = false;
-      busy = false;
-      renderEnter({ setup: false });
-      const lots = Number(result.assigned) || 0;
-      const stock = Number(result.stock) || 0;
-      const detail = lots || stock
-        ? ` (${lots} lot${lots > 1 ? 's' : ''}${stock ? `, stock ${stock}` : ''})`
-        : '';
-      showToast(`Compte ${result.name || 'revendeur'} prêt${detail}. Entrez votre mot de passe.`, 'ok', 4500);
+      await acceptInviteText(data.token, 'Collez le code OPUS1, ou ouvrez le fichier reçu.');
       return;
     }
     const result = await api('/api/enter', { method: 'POST', body: data });

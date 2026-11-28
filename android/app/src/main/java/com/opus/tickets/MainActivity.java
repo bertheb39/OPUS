@@ -1,5 +1,6 @@
 package com.opus.tickets;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.webkit.WebView;
 import com.getcapacitor.Bridge;
@@ -14,6 +15,12 @@ public class MainActivity extends BridgeActivity {
         if (bridge == null) return;
         WebView webView = bridge.getWebView();
         if (webView != null) webView.setSaveEnabled(false);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
     }
 
     @Override

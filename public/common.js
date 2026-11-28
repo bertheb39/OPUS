@@ -601,7 +601,7 @@ function showQr(code, url) {
 
 function inviteFileName(name) {
   const safe = String(name || 'revendeur').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(0, 40);
-  return `invitation-${safe || 'revendeur'}.txt`;
+  return `invitation-${safe || 'revendeur'}.opusinvite`;
 }
 
 async function downloadTextFile(text, fileName) {
