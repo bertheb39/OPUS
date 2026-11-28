@@ -805,15 +805,13 @@ function renderActifs() {
     <section class="card">
       <div class="actifs-head">
         <h2>Actifs</h2>
+        <button type="button" class="actifs-verify" data-action="verify-ticket" ${state.busy ? 'disabled' : ''}>Verif. Ticket</button>
         <span class="actifs-live" title="Sessions en ligne">
           <span class="actifs-live-count">${esc(list.length)} en ligne</span>
           ${clock ? `<span class="actifs-live-clock">${esc(clock)}</span>` : ''}
         </span>
       </div>
       <p class="meta">Routeur : <strong>${esc(routerName)}</strong></p>
-      <div class="actions">
-        <button type="button" data-action="verify-ticket" ${state.busy ? 'disabled' : ''}>Verif. Ticket</button>
-      </div>
       <div data-actifs-body>${actifsTableHtml(list, { admin: true })}</div>
     </section>
   `;

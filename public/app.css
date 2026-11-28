@@ -1689,6 +1689,21 @@ body.has-dock main > .modal-overlay > .modal {
   min-width: 0;
 }
 
+.actifs-verify {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 12px;
+  width: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .actifs-live {
   display: inline-flex;
   flex-direction: column;
