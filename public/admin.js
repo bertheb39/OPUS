@@ -811,6 +811,9 @@ function renderActifs() {
         </span>
       </div>
       <p class="meta">Routeur : <strong>${esc(routerName)}</strong></p>
+      <div class="actions">
+        <button type="button" data-action="verify-ticket" ${state.busy ? 'disabled' : ''}>Verif. Ticket</button>
+      </div>
       <div data-actifs-body>${actifsTableHtml(list, { admin: true })}</div>
     </section>
   `;
@@ -1781,6 +1784,66 @@ function askOwnerCredentials() {
   });
 }
 
+// Vérification d'un ticket par l'admin : même logique que chez les revendeurs,
+// mais à l'échelle du routeur entier (tous les revendeurs confondus).
+function askVerifyTicket() {
+  const routerId = state.actifsRouterId || state.scopeRouterId || (state.routers[0] && state.routers[0].id) || 0;
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <section class="modal modal-form" role="dialog" aria-modal="true">
+        <h2>Vérifier un ticket</h2>
+        <form data-verify-form class="field-row">
+          <input name="code" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" placeholder="Code" aria-label="Code">
+          <button type="submit">OK</button>
+        </form>
+        <div data-verify-result></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-quiet" data-close>Fermer</button>
+        </div>
+      </section>`;
+    const close = () => { overlay.remove(); resolve(); };
+    const resultBox = overlay.querySelector('[data-verify-result]');
+    const form = overlay.querySelector('[data-verify-form]');
+    const submitButton = form.querySelector('button[type="submit"]');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const code = String(new FormData(form).get('code') || '').trim();
+      if (!code || submitButton.disabled) return;
+      submitButton.disabled = true;
+      resultBox.innerHTML = '<p class="meta">Vérification sur le routeur…</p>';
+      try {
+        const result = await api('/api/admin/verifier', { method: 'POST', body: { code, routerId } });
+        if (result.status === 'sold') {
+          resultBox.innerHTML = `
+            <p class="verify-sold">${esc(result.message || 'Ce ticket a déjà été vendu.')}</p>
+            <div class="ticket-code ticket-code-sm">${esc(result.code)}</div>`;
+        } else {
+          const meta = [
+            result.profile || '—',
+            result.price != null ? money(result.price) : '',
+            result.limitUptime || '',
+            result.reseller ? `revendeur : ${result.reseller}` : '',
+          ].filter(Boolean).join(' · ');
+          resultBox.innerHTML = `
+            <p class="meta">${esc(result.message || 'Ce ticket n\'a pas encore été vendu.')}</p>
+            <div class="ticket-code ticket-code-sm">${esc(result.code)}</div>
+            <p class="meta">${esc(meta)}</p>`;
+        }
+      } catch (error) {
+        resultBox.innerHTML = `<p class="meta">${esc(error.message)}</p>`;
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+    overlay.querySelector('[data-close]').addEventListener('click', close);
+    overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });
+    document.body.appendChild(overlay);
+    setTimeout(() => form.querySelector('input').focus(), 40);
+  });
+}
+
 async function onAdminClick(event) {
   const button = event.target.closest('[data-action]');
   if (!button) return;
@@ -1793,6 +1856,10 @@ async function onAdminClick(event) {
   if (action === 'back-login') {
     state.resettingPassword = false;
     render();
+    return;
+  }
+  if (action === 'verify-ticket') {
+    await askVerifyTicket();
     return;
   }
   if (action === 'backup') {

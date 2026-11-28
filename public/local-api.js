@@ -4261,6 +4261,64 @@ async function handle(method, url, body) {
     }
   }
 
+  if (method === 'POST' && path === '/api/admin/verifier') {
+    const code = String(body.code || '').trim();
+    if (!code) return fail(400, 'Indiquez le code du ticket.');
+    const routers = await getAll('routers');
+    if (!routers.length) return fail(400, 'Aucun routeur configuré.');
+    const routerId = Number(body.routerId) || (routers.length === 1 ? Number(routers[0].id) : 0);
+    const router = routers.find((item) => Number(item.id) === routerId);
+    if (!router) return fail(400, 'Choisissez le routeur à vérifier.');
+    if (!router.host) return fail(400, 'Adresse du routeur manquante.');
+    let scriptHit = null;
+    try {
+      scriptHit = await findSaleScriptForCode(router, code);
+    } catch (error) {
+      return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
+    }
+    if (scriptHit) {
+      return ok({
+        status: 'sold',
+        code,
+        date: scriptHit.date,
+        time: scriptHit.time || '',
+        message: formatVenduMessage(scriptHit.date, scriptHit.time),
+      });
+    }
+    const existingSale = await findSaleForCode(routerId, code);
+    if (existingSale) {
+      return ok({
+        status: 'sold',
+        code,
+        date: existingSale.sale_date || '',
+        time: '',
+        message: formatVenduMessage(existingSale.connected_at || existingSale.sale_date || existingSale.created_at),
+      });
+    }
+    const [assignedList, resellers, profiles] = await Promise.all([
+      getAll('assigned'),
+      getAll('resellers'),
+      getAll('profiles'),
+    ]);
+    const ticket = assignedList.find((item) => {
+      if (item.name !== code) return false;
+      const owner = resellers.find((row) => Number(row.id) === Number(item.reseller_id));
+      return Number(item.router_id || (owner && owner.router_id) || 0) === routerId;
+    });
+    if (!ticket) return fail(404, 'Ticket introuvable sur ce routeur (pas encore remis ou autre routeur).');
+    const profile = profiles.find((item) => item.router_id === routerId && item.name === ticket.profile);
+    const owner = resellers.find((row) => Number(row.id) === Number(ticket.reseller_id));
+    return ok({
+      status: 'free',
+      code,
+      profile: ticket.profile || '',
+      price: profile && profile.price != null ? profile.price : null,
+      limitUptime: profile ? profile.limit_uptime || '' : '',
+      reseller: owner ? owner.hmp_name : '',
+      message: 'Ce ticket n\'a pas encore été vendu.',
+    });
+  }
+
   if (method === 'GET' && path === '/api/vendeur/me') {
     const reseller = await getOne('resellers', resellerSession.id);
     if (!reseller || reseller.active !== 1) return fail(403, 'Compte désactivé.');
