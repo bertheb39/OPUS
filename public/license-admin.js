@@ -161,7 +161,7 @@ function formatSeenAt(value) {
   return value.slice(0, 16).replace('T', ' ');
 }
 
-const clientListUi = { query: '', kind: 'all', state: 'all' };
+const clientListUi = { query: '', kind: 'all', state: 'all', plan: '' };
 
 function isEssaiClient(item) {
   return item?.plan === 'essai' || String(item?.code || '').startsWith('HT-ESSAI');
@@ -233,6 +233,7 @@ function clientMatches(item) {
   if (clientListUi.kind === 'pending' && item.opened) return false;
   if (clientListUi.state === 'live' && !clientIsLive(item)) return false;
   if (clientListUi.state === 'stopped' && clientIsLive(item)) return false;
+  if (clientListUi.plan && String(item.plan || '') !== clientListUi.plan) return false;
   const query = clientListUi.query.trim().toLowerCase();
   if (!query) return true;
   const plan = typeof licensePlanLabel === 'function' ? licensePlanLabel(item.plan) : item.plan;
@@ -277,6 +278,18 @@ function clientCardHtml(item) {
   `;
 }
 
+function clientPlanFilterOptions() {
+  const seen = new Set();
+  const options = [];
+  [state.essaiPlan, ...(state.licensePlans || [])].forEach((plan) => {
+    if (!plan?.id || seen.has(plan.id)) return;
+    seen.add(plan.id);
+    const label = plan.id === 'essai' ? 'Essai' : (plan.name || plan.id);
+    options.push(`<option value="${esc(plan.id)}" ${clientListUi.plan === plan.id ? 'selected' : ''}>${esc(label)}</option>`);
+  });
+  return options.join('');
+}
+
 function paintClientList() {
   const host = document.querySelector('#clients-modal [data-client-list]');
   const count = document.querySelector('#clients-modal [data-client-count]');
@@ -307,6 +320,10 @@ function openClientsModal() {
           <option value="live" ${clientListUi.state === 'live' ? 'selected' : ''}>En cours</option>
           <option value="stopped" ${clientListUi.state === 'stopped' ? 'selected' : ''}>Coupés ou expirés</option>
         </select>
+        <select data-client-plan class="client-state">
+          <option value="">Toutes les offres</option>
+          ${clientPlanFilterOptions()}
+        </select>
         <p class="meta" data-client-count></p>
         ${state.appUsersError ? `<p class="meta">${esc(state.appUsersError)}</p>` : ''}
         <div class="clients-list" data-client-list></div>
@@ -334,7 +351,16 @@ function openClientsModal() {
       clientListUi.state = event.target.value || 'all';
       paintClientList();
     });
+    overlay.querySelector('[data-client-plan]').addEventListener('change', (event) => {
+      clientListUi.plan = event.target.value || '';
+      paintClientList();
+    });
     (document.querySelector('body.has-dock main') || document.body).appendChild(overlay);
+  }
+  const planSelect = overlay.querySelector('[data-client-plan]');
+  if (planSelect) {
+    planSelect.innerHTML = `<option value="">Toutes les offres</option>${clientPlanFilterOptions()}`;
+    planSelect.value = clientListUi.plan || '';
   }
   paintClientList();
 }
@@ -571,8 +597,8 @@ function renderClients() {
         <input name="phone" placeholder="Téléphone" inputmode="tel">
         <label>Offre</label>
         <select name="plan">
-          ${(state.licensePlans || defaultSubscriptionPlans()).filter((plan) => plan.active !== '0' && plan.id !== 'essai').map((plan) => (
-            `<option value="${esc(plan.id)}">${esc(plan.name || plan.id)}</option>`
+          ${(state.licensePlans || defaultSubscriptionPlans()).filter((plan) => plan.id !== 'essai').map((plan) => (
+            `<option value="${esc(plan.id)}">${esc(plan.name || plan.id)}${plan.active === '0' ? ' (masquée aux clients)' : ''}</option>`
           )).join('')}
         </select>
         <label>Durée</label>
