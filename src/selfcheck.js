@@ -274,6 +274,14 @@ assert.equal(
   new Date('2026-02-11T09:41:03').getTime(),
 );
 assert.equal(local.stripAppCommentMark('AP>vc-1-01.01.25-A'), 'vc-1-01.01.25-A');
+assert.equal(local.commentMarksAppSale('AP>vc-1-01.01.25-A'), true);
+assert.equal(local.commentMarksAppSale('vc-1-01.01.25-A'), false);
+// Source AP : preuve locale (mark/assigned) OU commentaire journal marqué.
+assert.equal(local.saleSourceFromEvidence(null, null, 'vc-1-01.01.25-A', 'AP>'), 'AP');
+assert.equal(local.saleSourceFromEvidence({ handed_at: 'x' }, null, 'vc-1-01.01.25-A', ''), 'AP');
+assert.equal(local.saleSourceFromEvidence({ channel: 'AP' }, null, 'vc-1-01.01.25-A', ''), 'AP');
+assert.equal(local.saleSourceFromEvidence(null, { code: 'x' }, 'vc-1-01.01.25-A', ''), 'AP');
+assert.equal(local.saleSourceFromEvidence(null, null, 'vc-1-01.01.25-A', ''), 'HAP');
 assert.equal(local.resellerNameFromComment('vc-864-11.02.26-HORIZON TEAM'), 'HORIZON TEAM');
 assert.equal(local.resellerNameFromComment('AP>vc-864-11.02.26-KM'), 'KM');
 assert.equal(local.resellerNameFromComment(''), '');

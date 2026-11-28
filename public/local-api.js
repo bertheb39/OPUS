@@ -2664,9 +2664,37 @@ async function upgradeSalesSourceToApp(routerId, code) {
   }
 }
 
-function saleSourceFromEvidence(held, mark, scriptComment) {
-  if (mark || commentMarksAppSale(scriptComment)) return 'AP';
+function saleSourceFromEvidence(held, mark, userComment, journalComment) {
+  if (mark || commentMarksAppSale(userComment) || commentMarksAppSale(journalComment)) return 'AP';
   return saleSourceFromAssigned(held || {});
+}
+
+/**
+ * Propage la preuve « vendu dans l'app » via le routeur : le commentaire du
+ * script journalier est libre et lu par tous les appareils (admin + revendeurs).
+ * Le nom du script — qui porte les données de la vente — n'est pas touché.
+ */
+async function markSaleScriptAsApp(router, scriptName) {
+  if (!scriptName) return;
+  try {
+    const results = await routerRun(router, [[
+      '/system/script/print',
+      `?name=${scriptName}`,
+      '=.proplist=.id,comment',
+    ]], 8000);
+    const row = results[0]?.rows?.[0];
+    const id = row?.['.id'];
+    if (!id) return;
+    const current = String(row.comment || '');
+    if (commentMarksAppSale(current)) return;
+    await routerRun(router, [[
+      '/system/script/set',
+      `=.id=${id}`,
+      `=comment=AP>${current}`,
+    ]]);
+  } catch {
+    // Marquage facultatif : la preuve locale suffit déjà sur cet appareil.
+  }
 }
 
 async function rematchAppSaleSources() {
@@ -2872,12 +2900,13 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
           Number(item.router_id) === Number(baseRouter.id) && sameTicketCode(item.name, entry.code)
         ));
         const mark = marksByCode.get(`${Number(baseRouter.id)}:${String(entry.code || '').trim().toLowerCase()}`);
-        const source = saleSourceFromEvidence(held, mark, entry.comment);
+        const source = saleSourceFromEvidence(held, mark, entry.comment, entry.scriptComment);
 
         // Vente déjà importée : mettre à jour HAP → AP si remis via l’app entre-temps.
         // On garde app_marks (preuve durable) ; on retire seulement la fiche assigned consommée.
         if (scriptKeys.has(entry.scriptName) || sold.has(`${baseRouter.id}:${String(entry.code).trim().toLowerCase()}`)) {
           if (source === 'AP') {
+            await markSaleScriptAsApp(router, entry.scriptName);
             await upgradeSalesSourceToApp(baseRouter.id, entry.code);
             if (held) {
               await deleteOne('assigned', held.id);
@@ -2920,6 +2949,7 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
           script_key: entry.scriptName,
           connected_at: `${entry.date} ${entry.time || ''}`.trim(),
         });
+        if (source === 'AP') await markSaleScriptAsApp(router, entry.scriptName);
         sold.add(`${baseRouter.id}:${String(entry.code).trim().toLowerCase()}`);
         scriptKeys.add(entry.scriptName);
         if (held) {
