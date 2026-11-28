@@ -1292,7 +1292,7 @@ body.has-dock main > .modal-overlay > .modal {
 
 .modal-overlay {
   position: fixed;
-  z-index: 90;
+  z-index: 9600;
   inset: 0;
   display: flex;
   align-items: center;

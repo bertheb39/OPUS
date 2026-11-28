@@ -2189,6 +2189,7 @@ async function onAdminClick(event) {
   }
   const leavePage = action === 'sync-router';
   const routerId = Number(button.dataset.id) || 0;
+  let secureResult = null;
   try {
     await runBusyRender(render, async () => {
       if (action === 'test-router') {
@@ -2223,12 +2224,7 @@ async function onAdminClick(event) {
             : 'Ce routeur est déjà sécurisé.', 'ok');
           return;
         }
-        await showConfirm({
-          title: 'Routeur sécurisé',
-          text: `L'utilisateur API est maintenant limité aux ventes de tickets.\n\nPour gérer le routeur dans Winbox/WebFig :\nUtilisateur : ${result.ownerUsername}\nMot de passe : celui que vous venez de choisir.`,
-          confirmLabel: 'Compris',
-          hideCancel: true,
-        });
+        secureResult = result;
         return;
       }
       if (action === 'delete-router') {
@@ -2274,6 +2270,14 @@ async function onAdminClick(event) {
         state.busyAction = '';
       },
     });
+    if (secureResult) {
+      await showConfirm({
+        title: 'Routeur sécurisé',
+        text: `L'utilisateur API est maintenant limité aux ventes de tickets.\n\nPour gérer le routeur dans Winbox/WebFig :\nUtilisateur : ${secureResult.ownerUsername}\nMot de passe : celui que vous venez de choisir.`,
+        confirmLabel: 'Compris',
+        hideCancel: true,
+      });
+    }
   } catch (error) {
     showToast(error.message || 'Échec du test.', 'err');
   }
