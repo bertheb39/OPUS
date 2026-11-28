@@ -332,10 +332,10 @@ function renderSettings() {
   `;
 }
 
-function renderAutoAssign() {
+function autoAssignRows() {
   const included = new Set((state.autoAssignIds || []).map(Number));
   const multiRouter = state.routers.length > 1;
-  const items = scopedResellers().filter((item) => item.active).map((item) => {
+  return scopedResellers().filter((item) => item.active).map((item) => {
     const keywords = (item.saleKeywords || []).filter(Boolean);
     const chips = keywords.length
       ? keywords.map((word) => `<span class="assign-chip">${esc(word)}</span>`).join('')
@@ -350,16 +350,76 @@ function renderAutoAssign() {
             <span class="switch" aria-hidden="true"></span>
           </label>`;
   }).join('');
+}
+
+async function saveAutoAssign(form) {
+  // Seuls les revendeurs affichés sont modifiés ; ceux des autres routeurs gardent leur réglage.
+  const shown = new Set([...form.querySelectorAll('input[name="resellerIds"]')].map((input) => Number(input.value)));
+  const checked = [...form.querySelectorAll('input[name="resellerIds"]:checked')].map((input) => Number(input.value));
+  const kept = (state.autoAssignIds || []).map(Number).filter((id) => !shown.has(id));
+  const resellerIds = [...new Set([...checked, ...kept])];
+  const result = await api('/api/admin/auto-assign', { method: 'POST', body: { resellerIds } });
+  state.autoAssignIds = result.resellerIds || [];
+  if (result.count > 0) {
+    showToast(`${result.count} ticket(s) attribué(s) automatiquement.`, 'ok');
+    await refresh('', { light: true });
+  } else if (!state.autoAssignIds.length) {
+    showToast('Attribution automatique désactivée.', 'ok');
+  } else {
+    showToast('Enregistré. Aucun ticket libre ne correspond pour l’instant.', 'ok');
+  }
+}
+
+function renderAutoAssign() {
+  const count = (state.autoAssignIds || []).length;
   return `
     <section class="card">
       <h2>Attribution automatique</h2>
-      <p class="meta">Un ticket libre dont le commentaire porte le nom ou un mot-clé d’un seul revendeur lui est attribué automatiquement, anciens tickets et nouveaux. Le routeur fait le travail toutes les 2 minutes, même app fermée.</p>
-      <form data-form="auto-assign" class="stack">
-        ${items || '<p class="meta">Aucun revendeur actif.</p>'}
-        <button type="submit">Enregistrer</button>
-      </form>
+      <p class="meta">${count
+        ? `${count} revendeur${count > 1 ? 's' : ''} inclus — les tickets libres à leur nom leur sont attribués toutes les 2 minutes.`
+        : 'Désactivée — les tickets libres à mot-clé ne sont attribués à personne.'}</p>
+      <div class="actions">
+        <button type="button" data-action="auto-assign">Gérer</button>
+      </div>
     </section>
   `;
+}
+
+function askAutoAssign() {
+  const items = autoAssignRows();
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <section class="modal modal-form" role="dialog" aria-modal="true">
+        <h2>Attribution automatique</h2>
+        <p class="meta">Un ticket libre dont le commentaire porte le nom ou un mot-clé d’un seul revendeur lui est attribué automatiquement, anciens tickets et nouveaux.</p>
+        <form data-form="auto-assign-modal">
+          <div class="assign-list">${items || '<p class="meta">Aucun revendeur actif.</p>'}</div>
+          <div class="modal-actions">
+            <button type="button" class="btn-quiet" data-cancel>Annuler</button>
+            <button type="submit" class="btn-sell" ${items ? '' : 'disabled'}>Enregistrer</button>
+          </div>
+        </form>
+      </section>`;
+    const close = (saved) => { overlay.remove(); resolve(saved); };
+    const form = overlay.querySelector('[data-form="auto-assign-modal"]');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      try {
+        await saveAutoAssign(form);
+        close(true);
+      } catch (error) {
+        showToast(error.message, 'err');
+        submit.disabled = false;
+      }
+    });
+    overlay.querySelector('[data-cancel]').addEventListener('click', () => close(false));
+    overlay.addEventListener('click', (event) => { if (event.target === overlay) close(false); });
+    document.body.appendChild(overlay);
+  });
 }
 
 function renderProfiles() {
@@ -1629,21 +1689,7 @@ app.addEventListener('submit', async (event) => {
       return;
     }
     if (form.dataset.form === 'auto-assign') {
-      // Seuls les revendeurs affichés sont modifiés ; ceux des autres routeurs gardent leur réglage.
-      const shown = new Set([...form.querySelectorAll('input[name="resellerIds"]')].map((input) => Number(input.value)));
-      const checked = [...form.querySelectorAll('input[name="resellerIds"]:checked')].map((input) => Number(input.value));
-      const kept = (state.autoAssignIds || []).map(Number).filter((id) => !shown.has(id));
-      const resellerIds = [...new Set([...checked, ...kept])];
-      const result = await api('/api/admin/auto-assign', { method: 'POST', body: { resellerIds } });
-      state.autoAssignIds = result.resellerIds || [];
-      if (result.count > 0) {
-        showToast(`${result.count} ticket(s) attribué(s) automatiquement.`, 'ok');
-        await refresh('', { light: true });
-      } else if (!state.autoAssignIds.length) {
-        showToast('Attribution automatique désactivée.', 'ok');
-      } else {
-        showToast('Enregistré. Aucun ticket libre ne correspond pour l’instant.', 'ok');
-      }
+      await saveAutoAssign(form);
       return;
     }
     if (form.dataset.form === 'admin-password') {
@@ -1865,6 +1911,11 @@ async function onAdminClick(event) {
   if (action === 'back-login') {
     state.resettingPassword = false;
     render();
+    return;
+  }
+  if (action === 'auto-assign') {
+    const saved = await askAutoAssign();
+    if (saved) render();
     return;
   }
   if (action === 'verify-ticket') {

@@ -879,6 +879,12 @@ button:disabled { opacity: 0.55; cursor: default; }
   margin: 0;
 }
 
+.assign-list {
+  max-height: 55vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .assign-row {
   position: relative;
   display: flex;
