@@ -294,6 +294,12 @@ async function downloadDriveBackup() {
   const fileId = await findDriveFile();
   if (!fileId) return null;
   const response = await driveRequest(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
+  if (response.status === 404 || response.status === 403) {
+    const cleared = readGoogleAccount();
+    cleared.fileId = '';
+    writeGoogleAccount(cleared);
+    return null;
+  }
   await throwIfGoogleFailed(response, 'La copie Drive n\'a pas abouti.');
   const snapshot = await response.json();
   if (!snapshot || snapshot.opus !== 1) return null;
