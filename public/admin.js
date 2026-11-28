@@ -1799,7 +1799,7 @@ function askOwnerCredentials() {
     overlay.innerHTML = `
       <section class="modal modal-form" role="dialog" aria-modal="true">
         <h2>Sécuriser le routeur</h2>
-        <p>L'utilisateur API sera limité aux ventes de tickets (plus d'accès Winbox/WebFig/SSH). Choisissez les identifiants du compte de secours, celui qui servira à gérer le routeur :</p>
+        <p>Ces identifiants sont ceux du compte qui servira à gérer votre routeur (Winbox). Par mesure de sécurité, les vendeurs utiliseront leurs propres identifiants, différents des vôtres :</p>
         <form id="owner-credentials">
           <label for="owner-username">Nom d'utilisateur</label>
           <input id="owner-username" name="ownerUsername" autocomplete="off" required>
