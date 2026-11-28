@@ -1804,9 +1804,9 @@ function askOwnerCredentials() {
           <label for="owner-username">Nom d'utilisateur</label>
           <input id="owner-username" name="ownerUsername" autocomplete="off" required>
           <label for="owner-password">Mot de passe</label>
-          ${passwordField({ id: 'owner-password', name: 'ownerPassword', autocomplete: 'new-password', required: true, minlength: 8 })}
+          ${passwordField({ id: 'owner-password', name: 'ownerPassword', autocomplete: 'new-password', required: true, minlength: 2 })}
           <label for="owner-confirm">Confirmer le mot de passe</label>
-          ${passwordField({ id: 'owner-confirm', name: 'ownerConfirm', autocomplete: 'new-password', required: true, minlength: 8 })}
+          ${passwordField({ id: 'owner-confirm', name: 'ownerConfirm', autocomplete: 'new-password', required: true, minlength: 2 })}
           <div class="modal-actions">
             <button type="button" class="btn-quiet" data-cancel>Annuler</button>
             <button type="submit" class="btn-sell">Sécuriser</button>
@@ -1824,8 +1824,8 @@ function askOwnerCredentials() {
         showToast('Utilisateur : 2-32 caractères (lettres, chiffres, - _ .).', 'err');
         return;
       }
-      if (password.length < 8) {
-        showToast('Mot de passe : 8 caractères minimum.', 'err');
+      if (password.length < 2) {
+        showToast('Mot de passe : 2 caractères minimum.', 'err');
         return;
       }
       if (password !== confirm) {

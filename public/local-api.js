@@ -1778,8 +1778,8 @@ async function secureRouter(router, owner = {}) {
   if (ownerName === String(router.username)) {
     throw new Error('Le compte de secours doit être différent de l\'utilisateur API.');
   }
-  if (ownerPassword.length < 8) {
-    throw new Error('Le mot de passe de secours doit contenir au moins 8 caractères.');
+  if (ownerPassword.length < 2) {
+    throw new Error('Le mot de passe de secours doit contenir au moins 2 caractères.');
   }
   const taken = await routerRun(router, [
     ['/user/print', `?name=${ownerName}`, '=.proplist=name'],
