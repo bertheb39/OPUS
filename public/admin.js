@@ -334,11 +334,22 @@ function renderSettings() {
 
 function renderAutoAssign() {
   const included = new Set((state.autoAssignIds || []).map(Number));
-  const items = scopedResellers().filter((item) => item.active).map((item) => `
-          <label class="check-line">
+  const multiRouter = state.routers.length > 1;
+  const items = scopedResellers().filter((item) => item.active).map((item) => {
+    const keywords = (item.saleKeywords || []).filter(Boolean);
+    const chips = keywords.length
+      ? keywords.map((word) => `<span class="assign-chip">${esc(word)}</span>`).join('')
+      : '<span class="assign-chip assign-chip-empty">sans mot-clé</span>';
+    return `
+          <label class="assign-row">
             <input type="checkbox" name="resellerIds" value="${esc(item.id)}" ${included.has(Number(item.id)) ? 'checked' : ''}>
-            ${esc(item.hmpName)} · ${esc((item.saleKeywords || []).join(', ') || 'sans mot-clé')} · ${esc(item.routerName || '')}
-          </label>`).join('');
+            <span class="assign-body">
+              <strong>${esc(item.hmpName)}</strong>
+              <span class="assign-chips">${chips}${multiRouter ? `<span class="assign-chip assign-chip-router">${esc(item.routerName || '')}</span>` : ''}</span>
+            </span>
+            <span class="switch" aria-hidden="true"></span>
+          </label>`;
+  }).join('');
   return `
     <section class="card">
       <h2>Attribution automatique</h2>
