@@ -1088,7 +1088,7 @@ async function decodeInviteToken(token) {
   return pack;
 }
 
-async function buildResellerInvite(resellerId) {
+async function buildResellerInvite(resellerId, ownerOverride) {
   const reseller = await getOne('resellers', Number(resellerId));
   if (!reseller) throw new Error('Revendeur introuvable.');
   if (reseller.active !== 1) throw new Error('Réactivez ce revendeur avant de l’inviter.');
@@ -1096,13 +1096,23 @@ async function buildResellerInvite(resellerId) {
   if (!router) throw new Error('Routeur du revendeur introuvable.');
 
   // Compte routeur dédié « vendeur-* » quand les identifiants proprio sont
-  // connus (mêmes identifiants à chaque invitation tant que le compte existe) ;
-  // sinon repli sur le compte partagé — l'invitation reste valide.
+  // utilisables (stockés, ou fournis par l'admin à cette invitation — auto-
+  // guérison si les identifiants stockés ont été changés sur le routeur).
+  // Sinon repli sur le compte partagé — l'invitation reste valide, needOwner
+  // invite l'admin à saisir les identifiants proprio.
+  const owner = (ownerOverride && ownerOverride.username && ownerOverride.password)
+    ? { username: String(ownerOverride.username), password: String(ownerOverride.password) }
+    : readRouterOwner(router.id);
   let vendeurCreds = null;
-  try {
-    vendeurCreds = await ensureResellerRouterUser(router, reseller);
-  } catch {
-    vendeurCreds = null;
+  if (owner) {
+    try {
+      vendeurCreds = await ensureResellerRouterUser(router, reseller, owner);
+    } catch {
+      vendeurCreds = null;
+    }
+    if (!vendeurCreds && ownerOverride) {
+      throw new Error('Identifiants proprio refusés par le routeur (ou routeur injoignable).');
+    }
   }
   if (vendeurCreds
     && (reseller.router_user !== vendeurCreds.username
@@ -1220,6 +1230,7 @@ async function buildResellerInvite(resellerId) {
     guideText,
     shareText: guideText,
     sharedCreds: !vendeurCreds,
+    needOwner: !vendeurCreds,
     meta: {
       profiles: profiles.length,
       stockRows: stock.length,
@@ -1835,10 +1846,9 @@ function generateRouterPassword() {
 // Crée le compte vendeur-* si absent ; s'il existe, réutilise les identifiants
 // déjà émis (ré-envoyer une invitation ne casse pas l'installation du vendeur).
 // Rotation seulement si le compte a été recréé ou ses identifiants perdus.
-// Renvoie {username,password} ou null si le compte proprio n'est pas connu —
-// l'invitation garde alors le compte partagé.
-async function ensureResellerRouterUser(router, reseller) {
-  const owner = readRouterOwner(router.id);
+// En cas de succès avec des identifiants proprio fournis, ils sont retenus
+// (vérifiés par le routeur) pour les prochaines invitations.
+async function ensureResellerRouterUser(router, reseller, owner) {
   if (!owner) return null;
   const management = { ...router, username: owner.username, password: owner.password };
   const name = reseller.router_user || resellerRouterUserName(reseller);
@@ -1861,6 +1871,7 @@ async function ensureResellerRouterUser(router, reseller) {
       : ['/user/add', `=name=${name}`, `=group=${SECURE_GROUP}`, `=password=${password}`]);
   }
   if (commands.length) await routerRun(management, commands, 20000);
+  writeRouterOwner(router.id, owner.username, owner.password);
   return { username: name, password };
 }
 
@@ -3957,7 +3968,10 @@ async function handle(method, url, body) {
   const inviteMatch = path.match(/^\/api\/admin\/resellers\/(\d+)\/invite$/);
   if (inviteMatch && method === 'POST') {
     try {
-      return ok(await buildResellerInvite(Number(inviteMatch[1])));
+      const owner = body.ownerUsername && body.ownerPassword
+        ? { username: String(body.ownerUsername), password: String(body.ownerPassword) }
+        : null;
+      return ok(await buildResellerInvite(Number(inviteMatch[1]), owner));
     } catch (error) {
       return fail(400, error.message || 'Invitation impossible.');
     }

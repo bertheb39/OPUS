@@ -1792,24 +1792,29 @@ async function saveBackupFile() {
 
 // Demande au propriétaire ses propres identifiants pour le compte de secours :
 // il les choisit, donc il les mémorise — rien à copier ni à noter ailleurs.
-function askOwnerCredentials() {
+function askOwnerCredentials(options = {}) {
+  const title = options.title || 'Sécuriser le routeur';
+  const text = options.text || 'Ces identifiants sont ceux du compte qui servira à gérer votre routeur (Winbox). Par mesure de sécurité, les vendeurs utiliseront leurs propres identifiants, différents des vôtres :';
+  const submitLabel = options.submitLabel || 'Sécuriser';
+  const noConfirm = Boolean(options.noConfirm);
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
     overlay.innerHTML = `
       <section class="modal modal-form" role="dialog" aria-modal="true">
-        <h2>Sécuriser le routeur</h2>
-        <p>Ces identifiants sont ceux du compte qui servira à gérer votre routeur (Winbox). Par mesure de sécurité, les vendeurs utiliseront leurs propres identifiants, différents des vôtres :</p>
+        <h2>${esc(title)}</h2>
+        <p>${esc(text)}</p>
         <form id="owner-credentials">
           <label for="owner-username">Nom d'utilisateur</label>
           <input id="owner-username" name="ownerUsername" autocomplete="off" required>
           <label for="owner-password">Mot de passe</label>
           ${passwordField({ id: 'owner-password', name: 'ownerPassword', autocomplete: 'new-password', required: true, minlength: 2 })}
-          <label for="owner-confirm">Confirmer le mot de passe</label>
-          ${passwordField({ id: 'owner-confirm', name: 'ownerConfirm', autocomplete: 'new-password', required: true, minlength: 2 })}
+          ${noConfirm ? '' : `
+            <label for="owner-confirm">Confirmer le mot de passe</label>
+            ${passwordField({ id: 'owner-confirm', name: 'ownerConfirm', autocomplete: 'new-password', required: true, minlength: 2 })}`}
           <div class="modal-actions">
             <button type="button" class="btn-quiet" data-cancel>Annuler</button>
-            <button type="submit" class="btn-sell">Sécuriser</button>
+            <button type="submit" class="btn-sell">${esc(submitLabel)}</button>
           </div>
         </form>
       </section>`;
@@ -1819,7 +1824,8 @@ function askOwnerCredentials() {
       event.preventDefault();
       const username = String(overlay.querySelector('#owner-username').value || '').trim();
       const password = String(overlay.querySelector('#owner-password').value || '');
-      const confirm = String(overlay.querySelector('#owner-confirm').value || '');
+      const confirmField = overlay.querySelector('#owner-confirm');
+      const confirm = confirmField ? String(confirmField.value || '') : password;
       if (!/^[A-Za-z0-9_.-]{2,32}$/.test(username)) {
         showToast('Utilisateur : 2-32 caractères (lettres, chiffres, - _ .).', 'err');
         return;
@@ -2137,7 +2143,27 @@ async function onAdminClick(event) {
       state.busyAction = `invite-${resellerId}`;
       showAppBusy('Préparation de l’invitation…');
       render();
-      const invite = await api(`/api/admin/resellers/${resellerId}/invite`, { method: 'POST', body: {} });
+      let invite = await api(`/api/admin/resellers/${resellerId}/invite`, { method: 'POST', body: {} });
+      if (invite && invite.needOwner) {
+        hideAppBusy(true);
+        state.busy = false;
+        state.busyAction = '';
+        render();
+        const creds = await askOwnerCredentials({
+          title: 'Compte routeur dédié au vendeur',
+          text: 'Entrez vos identifiants de gestion du routeur (compte proprio, accès Winbox) pour créer un compte dédié à ce vendeur. Annuler envoie l’invitation avec le compte partagé.',
+          submitLabel: 'Créer le compte',
+          noConfirm: true,
+        });
+        if (creds) {
+          showAppBusy('Préparation de l’invitation…');
+          render();
+          invite = await api(`/api/admin/resellers/${resellerId}/invite`, {
+            method: 'POST',
+            body: { ownerUsername: creds.username, ownerPassword: creds.password },
+          });
+        }
+      }
       hideAppBusy(true);
       state.busy = false;
       state.busyAction = '';
