@@ -189,7 +189,7 @@ function renderRouters() {
   const routerActions = (router) => `
         <button type="button" data-action="test-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>${state.busy && state.busyAction === `test-${router.id}` ? 'Test…' : 'Tester'}</button>
         <button type="button" data-action="sync-router" data-id="${router.id}" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>Forfaits</button>
-        <button type="button" data-action="secure-router" data-id="${router.id}" title="Limite l'utilisateur API aux ventes de tickets et crée un compte de secours" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>Sécuriser</button>
+        <button type="button" data-action="secure-router" data-id="${router.id}" title="Limite l'utilisateur API aux ventes de tickets et crée votre compte de secours" ${state.busy || routerParked(router.id) ? 'disabled' : ''}>Sécuriser</button>
         <button type="button" class="btn-quiet" data-action="edit-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Modifier</button>
         <button type="button" class="btn-danger" data-action="delete-router" data-id="${router.id}" ${state.busy ? 'disabled' : ''}>Supprimer</button>`;
   const routerEditForm = (router) => `
@@ -1732,6 +1732,55 @@ async function saveBackupFile() {
   showToast('Copie enregistrée.', 'ok');
 }
 
+// Demande au propriétaire ses propres identifiants pour le compte de secours :
+// il les choisit, donc il les mémorise — rien à copier ni à noter ailleurs.
+function askOwnerCredentials() {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <section class="modal modal-form" role="dialog" aria-modal="true">
+        <h2>Sécuriser le routeur</h2>
+        <p>L'utilisateur API sera limité aux ventes de tickets (plus d'accès Winbox/WebFig/SSH). Choisissez les identifiants du compte de secours, celui qui servira à gérer le routeur :</p>
+        <form id="owner-credentials">
+          <label for="owner-username">Nom d'utilisateur</label>
+          <input id="owner-username" name="ownerUsername" autocomplete="off" required>
+          <label for="owner-password">Mot de passe</label>
+          ${passwordField({ id: 'owner-password', name: 'ownerPassword', autocomplete: 'new-password', required: true, minlength: 8 })}
+          <label for="owner-confirm">Confirmer le mot de passe</label>
+          ${passwordField({ id: 'owner-confirm', name: 'ownerConfirm', autocomplete: 'new-password', required: true, minlength: 8 })}
+          <div class="modal-actions">
+            <button type="button" class="btn-quiet" data-cancel>Annuler</button>
+            <button type="submit" class="btn-sell">Sécuriser</button>
+          </div>
+        </form>
+      </section>`;
+    const close = (value) => { overlay.remove(); resolve(value); };
+    overlay.querySelector('[data-cancel]').addEventListener('click', () => close(null));
+    overlay.querySelector('#owner-credentials').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const username = String(overlay.querySelector('#owner-username').value || '').trim();
+      const password = String(overlay.querySelector('#owner-password').value || '');
+      const confirm = String(overlay.querySelector('#owner-confirm').value || '');
+      if (!/^[A-Za-z0-9_.-]{2,32}$/.test(username)) {
+        showToast('Utilisateur : 2-32 caractères (lettres, chiffres, - _ .).', 'err');
+        return;
+      }
+      if (password.length < 8) {
+        showToast('Mot de passe : 8 caractères minimum.', 'err');
+        return;
+      }
+      if (password !== confirm) {
+        showToast('Les deux mots de passe ne correspondent pas.', 'err');
+        return;
+      }
+      close({ username, password });
+    });
+    document.body.appendChild(overlay);
+    setTimeout(() => overlay.querySelector('#owner-username').focus(), 40);
+  });
+}
+
 async function onAdminClick(event) {
   const button = event.target.closest('[data-action]');
   if (!button) return;
@@ -1978,13 +2027,10 @@ async function onAdminClick(event) {
   }
   if (!['test-router', 'sync-router', 'secure-router', 'delete-router', 'toggle-reseller', 'delete-reseller'].includes(action)) return;
   if (state.busy) return;
+  let ownerCreds = null;
   if (action === 'secure-router') {
-    const agreed = await showConfirm({
-      title: 'Sécuriser ce routeur ?',
-      text: 'L\'utilisateur API sera limité aux ventes de tickets (plus d\'accès Winbox/WebFig/SSH). Un compte de secours à accès complet sera créé : son mot de passe ne s\'affichera qu\'une fois.',
-      confirmLabel: 'Sécuriser',
-    });
-    if (!agreed) return;
+    ownerCreds = await askOwnerCredentials();
+    if (!ownerCreds) return;
   }
   if (action === 'delete-router') {
     const agreed = await showConfirm({
@@ -2040,16 +2086,18 @@ async function onAdminClick(event) {
         return;
       }
       if (action === 'secure-router') {
-        const result = await api(`/api/admin/routers/${routerId}/securiser`, { method: 'POST', body: {} });
+        const result = await api(`/api/admin/routers/${routerId}/securiser`, {
+          method: 'POST',
+          body: { ownerUsername: ownerCreds.username, ownerPassword: ownerCreds.password },
+        });
         if (!result.changed) {
           showToast('Ce routeur est déjà sécurisé.', 'ok');
           return;
         }
-        showToast('Routeur sécurisé.', 'ok');
         await showConfirm({
-          title: 'Compte de secours créé',
-          text: `L'utilisateur API est maintenant limité aux ventes. Pour gérer le routeur dans Winbox/WebFig, utilisez :\n\nUtilisateur : ${result.ownerUsername}\nMot de passe : ${result.ownerPassword}\n\nNotez-le maintenant : il ne sera plus affiché.`,
-          confirmLabel: 'J\'ai noté le mot de passe',
+          title: 'Routeur sécurisé',
+          text: `L'utilisateur API est maintenant limité aux ventes de tickets.\n\nPour gérer le routeur dans Winbox/WebFig :\nUtilisateur : ${result.ownerUsername}\nMot de passe : celui que vous venez de choisir.`,
+          confirmLabel: 'Compris',
           hideCancel: true,
         });
         return;

@@ -1703,41 +1703,43 @@ async function fetchProfiles(router) {
 
 const SECURE_GROUP = 'tickets-api';
 const SECURE_POLICIES = 'api,read,write,sensitive';
-const OWNER_USER = 'tickets-owner';
-
-function generateRouterPassword(length = 16) {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  const values = crypto.getRandomValues(new Uint8Array(length));
-  return [...values].map((value) => chars[value % chars.length]).join('');
-}
 
 // Dégrade l'utilisateur API vers le groupe restreint (ventes uniquement) et crée
-// un compte « tickets-owner » en full : mêmes identifiants dans l'app, les
-// invitations restent valides, mais un fichier divulgué ne donne plus les clés
-// du routeur. Le compte de secours est vérifié AVANT la dégradation.
-async function secureRouter(router) {
+// le compte de secours « full » CHOISI par le propriétaire : mêmes identifiants
+// dans l'app, les invitations restent valides, mais un fichier divulgué ne
+// donne plus les clés du routeur. Le compte de secours est vérifié AVANT la
+// dégradation.
+async function secureRouter(router, owner = {}) {
   const info = await routerRun(router, [
     ['/user/print', `?name=${router.username}`, '=.proplist=name,group'],
     ['/user/group/print', `?name=${SECURE_GROUP}`, '=.proplist=name'],
-    ['/user/print', `?name=${OWNER_USER}`, '=.proplist=name'],
   ], 20000);
   const userRow = info[0].rows[0];
   if (!userRow) throw new Error('Utilisateur API introuvable sur le routeur.');
-  if (userRow.group === SECURE_GROUP) return { changed: false, ownerUsername: OWNER_USER };
-  if (router.username === OWNER_USER) {
-    throw new Error('Le compte de secours ne peut pas être l\'utilisateur API.');
+  if (userRow.group === SECURE_GROUP) return { changed: false };
+  const ownerName = String(owner.username || '').trim();
+  const ownerPassword = String(owner.password || '');
+  if (!/^[A-Za-z0-9_.-]{2,32}$/.test(ownerName)) {
+    throw new Error('Nom d\'utilisateur invalide (2-32 car. : lettres, chiffres, - _ .).');
   }
+  if (ownerName === String(router.username)) {
+    throw new Error('Le compte de secours doit être différent de l\'utilisateur API.');
+  }
+  if (ownerPassword.length < 8) {
+    throw new Error('Le mot de passe de secours doit contenir au moins 8 caractères.');
+  }
+  const taken = await routerRun(router, [
+    ['/user/print', `?name=${ownerName}`, '=.proplist=name'],
+  ], 15000);
+  if (taken[0].rows.length) throw new Error(`« ${ownerName} » existe déjà sur le routeur.`);
   const commands = [];
   if (!info[1].rows.length) {
     commands.push(['/user/group/add', `=name=${SECURE_GROUP}`, `=policy=${SECURE_POLICIES}`]);
   }
-  const ownerPassword = generateRouterPassword();
-  const ownerVerb = info[2].rows.length ? '/user/set' : '/user/add';
-  const ownerTarget = info[2].rows.length ? `=numbers=${OWNER_USER}` : `=name=${OWNER_USER}`;
-  commands.push([ownerVerb, ownerTarget, '=group=full', `=password=${ownerPassword}`]);
+  commands.push(['/user/add', `=name=${ownerName}`, '=group=full', `=password=${ownerPassword}`]);
   await routerRun(router, commands, 20000);
   await routerRun(
-    { ...router, username: OWNER_USER, password: ownerPassword },
+    { ...router, username: ownerName, password: ownerPassword },
     [['/system/identity/print']],
     15000,
   );
@@ -1748,7 +1750,7 @@ async function secureRouter(router) {
     ['/system/identity/print'],
     ['/ip/hotspot/user/profile/print', '=.proplist=name'],
   ], 20000);
-  return { changed: true, ownerUsername: OWNER_USER, ownerPassword };
+  return { changed: true, ownerUsername: ownerName };
 }
 
 async function hotspotUserExists(router, name) {
@@ -3705,7 +3707,10 @@ async function handle(method, url, body) {
         return ok({ ok: true, identity: result.identity });
       }
       if (routerAction[2] === 'securiser') {
-        return ok(await secureRouter(row));
+        return ok(await secureRouter(row, {
+          username: body.ownerUsername,
+          password: body.ownerPassword,
+        }));
       }
       const remote = await fetchProfiles(row);
       const syncedAt = new Date().toISOString();

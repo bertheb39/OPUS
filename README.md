@@ -105,11 +105,11 @@ réseau, tout effacer.
 Dans l'écran administrateur, sur votre routeur : bouton **« Sécuriser »**.
 L'app fait tout elle-même, **sans ré-inviter vos vendeurs** :
 
-- votre utilisateur API actuel est **limité aux ventes de tickets**
+- vous **choisissez vous-même** le nom d'utilisateur et le mot de passe du
+  compte de secours (accès complet, pour Winbox/WebFig) — ils sont à vous,
+  rien à noter ailleurs
+- votre utilisateur API actuel est ensuite **limité aux ventes de tickets**
   (plus d'accès Winbox, WebFig, SSH ni réglages du routeur)
-- un **compte de secours** `tickets-owner` (accès complet) est créé : son mot
-  de passe s'affiche **une seule fois** — notez-le, c'est lui qui sert
-  désormais dans Winbox/WebFig
 - vos vendeurs gardent leurs identifiants : **rien ne change pour eux**, leurs
   invitations restent valides
 
