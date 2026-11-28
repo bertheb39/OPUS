@@ -290,6 +290,14 @@ assert.deepEqual(j(local.scriptOwnersBetween('bad', '2026-02-28')), []);
 assert.deepEqual(j(local.parseSaleKeywords(' k1, k2 ;k1\n')), ['k1', 'k2']);
 assert.deepEqual(j(local.parseSaleKeywords(` ${'x'.repeat(50)} ,ok `)), ['ok']);
 assert.deepEqual(j(local.monthCodesMap({ hmp_codes: { '2026-02': '864' } }, '2026-02')), { '*': '864' });
+
+// Compte routeur dédié par vendeur : slug lisible, unique par id, borné à 32.
+assert.equal(local.resellerRouterUserName({ id: 12, hmp_name: 'Béatrice' }), 'vendeur-beatrice-12');
+assert.equal(local.resellerRouterUserName({ id: 7, hmp_name: '  Émile  Ngoran ' }), 'vendeur-emile-ngoran-7');
+assert.equal(local.resellerRouterUserName({ id: 3, hmp_name: '' }), 'vendeur-vendeur-3');
+assert.ok(local.resellerRouterUserName({ id: 1, hmp_name: 'x'.repeat(80) }).length <= 32);
+assert.match(local.generateRouterPassword(), /^[A-Za-z0-9]{16}$/);
+assert.notEqual(local.generateRouterPassword(), local.generateRouterPassword());
 assert.deepEqual(j(local.monthCodesMap({ hmp_codes: { '2026-02': { '3h': '864' } } }, '2026-02')), { '3h': '864' });
 assert.deepEqual(j(local.monthCodesMap({}, '2026-02')), {});
 

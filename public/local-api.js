@@ -1095,6 +1095,20 @@ async function buildResellerInvite(resellerId) {
   const router = await getOne('routers', Number(reseller.router_id));
   if (!router) throw new Error('Routeur du revendeur introuvable.');
 
+  // Compte routeur dédié « vendeur-* » quand les identifiants proprio sont
+  // connus (nouveau mot de passe à chaque invitation) ; sinon repli sur le
+  // compte partagé — l'invitation reste valide dans les deux cas.
+  let vendeurCreds = null;
+  try {
+    vendeurCreds = await ensureResellerRouterUser(router, reseller);
+  } catch {
+    vendeurCreds = null;
+  }
+  if (vendeurCreds && reseller.router_user !== vendeurCreds.username) {
+    reseller.router_user = vendeurCreds.username;
+    await putOne('resellers', reseller);
+  }
+
   // Tous les forfaits du routeur (actifs ou non) : prix des lots + codes du mois.
   const profiles = (await getAll('profiles'))
     .filter((item) => Number(item.router_id) === Number(router.id))
@@ -1159,8 +1173,8 @@ async function buildResellerInvite(resellerId) {
       admin_host: router.admin_host || '',
       host: router.host || '',
       port: Number(router.port) || 8728,
-      username: router.username || '',
-      password: router.password || '',
+      username: vendeurCreds ? vendeurCreds.username : (router.username || ''),
+      password: vendeurCreds ? vendeurCreds.password : (router.password || ''),
     },
     profiles,
     stock,
@@ -1704,6 +1718,30 @@ async function fetchProfiles(router) {
 const SECURE_GROUP = 'tickets-api';
 const SECURE_POLICIES = 'api,read,write,sensitive';
 
+// Compte de gestion « full » du propriétaire : retenu en localStorage (jamais
+// dans le store routers — sinon il partirait dans les invitations OPUS1).
+function routerOwnerKey(routerId) {
+  return `opus.router-owner.${Number(routerId) || 0}`;
+}
+
+function readRouterOwner(routerId) {
+  try {
+    const raw = localStorage.getItem(routerOwnerKey(routerId));
+    const data = raw ? JSON.parse(raw) : null;
+    return data && data.username && data.password ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRouterOwner(routerId, username, password) {
+  try {
+    localStorage.setItem(routerOwnerKey(routerId), JSON.stringify({ username, password }));
+  } catch {
+    // Stockage indisponible : les comptes vendeur-* seront juste ignorés.
+  }
+}
+
 // Dégrade l'utilisateur API vers le groupe restreint (ventes uniquement) et crée
 // le compte de secours « full » CHOISI par le propriétaire : mêmes identifiants
 // dans l'app, les invitations restent valides, mais un fichier divulgué ne
@@ -1716,7 +1754,22 @@ async function secureRouter(router, owner = {}) {
   ], 20000);
   const userRow = info[0].rows[0];
   if (!userRow) throw new Error('Utilisateur API introuvable sur le routeur.');
-  if (userRow.group === SECURE_GROUP) return { changed: false };
+  if (userRow.group === SECURE_GROUP) {
+    // Déjà sécurisé : si le proprio fournit ses identifiants, on les retient
+    // pour pouvoir créer les comptes vendeur-* (policy requis pour /user).
+    const name = String(owner.username || '').trim();
+    const pass = String(owner.password || '');
+    if (name && pass && name !== String(router.username)) {
+      await routerRun(
+        { ...router, username: name, password: pass },
+        [['/system/identity/print']],
+        15000,
+      );
+      writeRouterOwner(router.id, name, pass);
+      return { changed: false, ownerStored: true };
+    }
+    return { changed: false };
+  }
   const ownerName = String(owner.username || '').trim();
   const ownerPassword = String(owner.password || '');
   if (!/^[A-Za-z0-9_.-]{2,32}$/.test(ownerName)) {
@@ -1743,6 +1796,7 @@ async function secureRouter(router, owner = {}) {
     [['/system/identity/print']],
     15000,
   );
+  writeRouterOwner(router.id, ownerName, ownerPassword);
   await routerRun(router, [
     ['/user/set', `=numbers=${router.username}`, `=group=${SECURE_GROUP}`],
   ], 15000);
@@ -1750,7 +1804,69 @@ async function secureRouter(router, owner = {}) {
     ['/system/identity/print'],
     ['/ip/hotspot/user/profile/print', '=.proplist=name'],
   ], 20000);
-  return { changed: true, ownerUsername: ownerName };
+  return { changed: true, ownerUsername: ownerName, ownerStored: true };
+}
+
+// Compte routeur par vendeur : chaque invitation crée « vendeur-<slug>-<id> »
+// (groupe tickets-api) avec un mot de passe unique — révocation ciblée et
+// démarcation du compte partagé/proprio. Requiert les identifiants proprio ;
+// sinon l'invitation retombe sur le compte partagé.
+
+function resellerRouterUserName(reseller) {
+  const slug = String((reseller && (reseller.hmp_name || reseller.name)) || '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    .slice(0, 20) || 'vendeur';
+  const id = Number(reseller && reseller.id) || 0;
+  return `vendeur-${slug}-${id}`.slice(0, 32);
+}
+
+function generateRouterPassword() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let out = '';
+  for (let i = 0; i < 16; i += 1) out += alphabet[randomBelow(alphabet.length)];
+  return out;
+}
+
+// Crée le compte vendeur-* si absent, ou lui génère un nouveau mot de passe
+// (chaque invitation = rotation). Renvoie {username,password} ou null si le
+// compte proprio n'est pas connu — l'invitation garde alors le compte partagé.
+async function ensureResellerRouterUser(router, reseller) {
+  const owner = readRouterOwner(router.id);
+  if (!owner) return null;
+  const management = { ...router, username: owner.username, password: owner.password };
+  const name = reseller.router_user || resellerRouterUserName(reseller);
+  const password = generateRouterPassword();
+  const info = await routerRun(management, [
+    ['/user/print', `?name=${name}`, '=.proplist=name'],
+    ['/user/group/print', `?name=${SECURE_GROUP}`, '=.proplist=name'],
+  ], 20000);
+  const commands = [];
+  if (!info[1].rows.length) {
+    commands.push(['/user/group/add', `=name=${SECURE_GROUP}`, `=policy=${SECURE_POLICIES}`]);
+  }
+  if (info[0].rows.length) {
+    commands.push(['/user/set', `=numbers=${name}`, `=password=${password}`, `=group=${SECURE_GROUP}`]);
+  } else {
+    commands.push(['/user/add', `=name=${name}`, `=group=${SECURE_GROUP}`, `=password=${password}`]);
+  }
+  await routerRun(management, commands, 20000);
+  return { username: name, password };
+}
+
+// Suppression du compte routeur d'un vendeur révoqué (meilleur effort).
+async function removeResellerRouterUser(router, reseller) {
+  const owner = readRouterOwner(router.id);
+  if (!owner || !(reseller && reseller.router_user)) return false;
+  const management = { ...router, username: owner.username, password: owner.password };
+  try {
+    await routerRun(management, [
+      ['/user/remove', `=numbers=${reseller.router_user}`],
+    ], 15000);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function hotspotUserExists(router, name) {
@@ -3978,6 +4094,12 @@ async function handle(method, url, body) {
     }
     for (const item of await getAll('assigned')) {
       if (Number(item.reseller_id) === id) await deleteOne('assigned', item.id);
+    }
+    try {
+      const router = await getOne('routers', Number(current.router_id));
+      if (router) await removeResellerRouterUser(router, current);
+    } catch {
+      // Compte vendeur-* orphelin possible : retirable à la main dans Winbox.
     }
     await deleteOne('resellers', id);
     const session = readSession();

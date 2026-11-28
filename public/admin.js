@@ -2218,7 +2218,9 @@ async function onAdminClick(event) {
           body: { ownerUsername: ownerCreds.username, ownerPassword: ownerCreds.password },
         });
         if (!result.changed) {
-          showToast('Ce routeur est déjà sécurisé.', 'ok');
+          showToast(result.ownerStored
+            ? 'Identifiants proprio enregistrés — les invitations créeront un compte routeur par vendeur.'
+            : 'Ce routeur est déjà sécurisé.', 'ok');
           return;
         }
         await showConfirm({
