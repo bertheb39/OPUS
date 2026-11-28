@@ -30,7 +30,7 @@
       window.close();
     })();
   </script>
-  <script src="google-client.js?v=20"></script>
+  <script src="google-client.js?v=21"></script>
   <script src="drive.js?v=22"></script>
   <script>
     if (!window.__opusGoogleBridge) {
@@ -42,7 +42,8 @@
         })
         .catch((error) => {
           console.error('[Tickets]', error);
-          document.body.textContent = 'La liaison Gmail n’a pas abouti. Relancez-la depuis Restaurer.';
+          const detail = error && error.message ? ` ${error.message}` : '';
+          document.body.textContent = `La liaison Gmail n’a pas abouti.${detail} Relancez-la depuis Restaurer.`;
         });
     }
   </script>
