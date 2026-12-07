@@ -1957,11 +1957,11 @@ async function listSaleScripts(router, options = {}) {
       ? owners.map((owner) => ([
         '/system/script/print',
         `?owner=${owner}`,
-        '=.proplist=name,owner,comment',
+        '=.proplist=.id,name,owner,comment',
       ]))
       : [[
         '/system/script/print',
-        '=.proplist=name,owner,comment',
+        '=.proplist=.id,name,owner,comment',
       ]];
     const results = await routerRun(router, queries, owners.length ? 45000 : 60000);
     const rows = [];
@@ -1976,6 +1976,7 @@ async function listSaleScripts(router, options = {}) {
       seen.add(entry.scriptName);
       parsed.push({
         ...entry,
+        scriptId: row['.id'] || '',
         owner: row.owner || '',
         scriptComment: row.comment || '',
         resellerLabel: resellerNameFromComment(entry.comment),
@@ -2809,26 +2810,20 @@ function saleSourceFromEvidence(held, mark, userComment, journalComment) {
 /**
  * Propage la preuve « vendu dans l'app » via le routeur : le commentaire du
  * script journalier est libre et lu par tous les appareils (admin + revendeurs).
- * Le nom du script — qui porte les données de la vente — n'est pas touché.
+ * Une SEULE connexion pour tout le lot — un appel par vente saturait l'API
+ * MikroTik quand plusieurs téléphones synchronisent (liaison qui tombe).
  */
-async function markSaleScriptAsApp(router, scriptName) {
-  if (!scriptName) return;
-  try {
-    const results = await routerRun(router, [[
-      '/system/script/print',
-      `?name=${scriptName}`,
-      '=.proplist=.id,comment',
-    ]], 8000);
-    const row = results[0]?.rows?.[0];
-    const id = row?.['.id'];
-    if (!id) return;
-    const current = String(row.comment || '');
-    if (commentMarksAppSale(current)) return;
-    await routerRun(router, [[
+async function markSaleScriptsAsApp(router, entries) {
+  const commands = (entries || [])
+    .filter((entry) => entry && entry.scriptId && !commentMarksAppSale(entry.scriptComment))
+    .map((entry) => [
       '/system/script/set',
-      `=.id=${id}`,
-      `=comment=AP>${current}`,
-    ]]);
+      `=.id=${entry.scriptId}`,
+      `=comment=AP>${entry.scriptComment || ''}`,
+    ]);
+  if (!commands.length) return;
+  try {
+    await routerRun(router, commands, 45000);
   } catch {
     // Marquage facultatif : la preuve locale suffit déjà sur cet appareil.
   }
@@ -3032,6 +3027,7 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
       let createdHere = 0;
       const freshSales = [];
       const dropAssigned = [];
+      const toMark = [];
       for (const entry of entries) {
         const held = assigned.find((item) => (
           Number(item.router_id) === Number(baseRouter.id) && sameTicketCode(item.name, entry.code)
@@ -3043,7 +3039,7 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
         // On garde app_marks (preuve durable) ; on retire seulement la fiche assigned consommée.
         if (scriptKeys.has(entry.scriptName) || sold.has(`${baseRouter.id}:${String(entry.code).trim().toLowerCase()}`)) {
           if (source === 'AP') {
-            await markSaleScriptAsApp(router, entry.scriptName);
+            toMark.push(entry);
             await upgradeSalesSourceToApp(baseRouter.id, entry.code);
             if (held) {
               await deleteOne('assigned', held.id);
@@ -3086,7 +3082,7 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
           script_key: entry.scriptName,
           connected_at: `${entry.date} ${entry.time || ''}`.trim(),
         });
-        if (source === 'AP') await markSaleScriptAsApp(router, entry.scriptName);
+        if (source === 'AP') toMark.push(entry);
         sold.add(`${baseRouter.id}:${String(entry.code).trim().toLowerCase()}`);
         scriptKeys.add(entry.scriptName);
         if (held) {
@@ -3097,6 +3093,7 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
         created += 1;
         createdHere += 1;
       }
+      await markSaleScriptsAsApp(router, toMark);
       await writeSalesBatch(freshSales, dropAssigned);
       const removedHere = await reconcileMissingScriptSales(
         baseRouter.id,
