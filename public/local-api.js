@@ -495,16 +495,6 @@ function resellerSaleLabels(reseller) {
   return [...new Set(labels.map((item) => String(item || '').trim()).filter(Boolean))];
 }
 
-function resellerMatchesComment(reseller, comment, label = '') {
-  const text = commentKey(stripAppCommentMark(comment));
-  const tip = commentKey(label || resellerNameFromComment(comment));
-  return resellerSaleLabels(reseller).some((name) => {
-    const key = commentKey(name);
-    if (!key) return false;
-    return text === key || text.endsWith(`-${key}`) || tip === key || commentMatchesName(comment, name);
-  });
-}
-
 // Score de correspondance commentaire ↔ revendeur : l'étiquette extraite du
 // commentaire (tip) fait foi, puis le commentaire entier, puis le suffixe ; à
 // type égal la clé la plus longue gagne (« ISSOUF KABORE » bat « KABORE »).
@@ -520,6 +510,20 @@ function resellerCommentScore(reseller, comment, label = '') {
     else if (commentMatchesName(comment, name)) best = Math.max(best, key.length);
   });
   return best;
+}
+
+// Vrai si la vente appartient au revendeur : tampon DB, ou match le plus
+// spécifique du commentaire. Le suffixe seul ne suffit plus à réclamer
+// la vente d'un autre (vendeur « KM » vs commentaire « -A-KM »).
+function saleOwnedByReseller(sale, reseller, resellers, routerId) {
+  if (!sale || !reseller) return false;
+  if (Number(sale.reseller_id) === Number(reseller.id)) return true;
+  const owner = matchResellerForScript(
+    { comment: sale.comment, resellerLabel: sale.reseller_name || '' },
+    resellers,
+    routerId,
+  );
+  return !!owner && Number(owner.id) === Number(reseller.id);
 }
 
 // Choisit le revendeur le PLUS SPÉCIFIQUE parmi les correspondances — jamais un
@@ -2382,9 +2386,23 @@ async function runAutoAssign() {
         if (commentMarksAppSale(row.comment)) continue;
         const id = `${routerId}:${row.name}`;
         if (takenIds.has(id)) continue;
-        const matches = onRouter.filter((item) => resellerMatchesComment(item, row.comment));
-        if (matches.length !== 1) continue;
-        const reseller = matches[0];
+        // Le revendeur le plus spécifique gagne ; on ne saute que les vraies
+        // égalités (deux revendeurs au même meilleur score).
+        let reseller = null;
+        let best = 0;
+        let tied = false;
+        for (const item of onRouter) {
+          const score = resellerCommentScore(item, row.comment);
+          if (!score) continue;
+          if (score > best) {
+            best = score;
+            reseller = item;
+            tied = false;
+          } else if (score === best) {
+            tied = true;
+          }
+        }
+        if (!reseller || tied) continue;
         if (reseller.active !== 1 || !included.has(Number(reseller.id))) continue;
         if (otherOwnersOf(book, row.comment, reseller.id).length) continue;
         takenIds.add(id);
@@ -3271,8 +3289,7 @@ async function activeUsersView({ resellerId = 0, routerId = 0 } = {}) {
     if (lockedReseller) {
       sales.forEach((sale) => {
         if (Number(sale.router_id) !== Number(base.id) || !sale.script_key) return;
-        if (!resellerMatchesComment(lockedReseller, sale.comment, sale.reseller_name)
-          && Number(sale.reseller_id) !== Number(lockedReseller.id)) return;
+        if (!saleOwnedByReseller(sale, lockedReseller, resellers, base.id)) return;
         paidCodes.add(sale.code);
       });
       assigned.forEach((item) => {
@@ -3292,16 +3309,17 @@ async function activeUsersView({ resellerId = 0, routerId = 0 } = {}) {
       let ownerId = sale ? Number(sale.reseller_id) : (held ? Number(held.reseller_id) : 0);
       let seller = resellers.find((item) => Number(item.id) === Number(ownerId));
       if (!seller && sale) {
-        seller = resellers.find((item) => (
-          Number(item.router_id) === Number(base.id)
-          && resellerMatchesComment(item, sale.comment, sale.reseller_name)
-        ));
+        seller = matchResellerForScript(
+          { comment: sale.comment, resellerLabel: sale.reseller_name },
+          resellers,
+          base.id,
+        );
         if (seller) ownerId = seller.id;
       }
       if (lockedReseller) {
         if (Number(ownerId) !== Number(lockedReseller.id)
           && !(seller && Number(seller.id) === Number(lockedReseller.id))) {
-          if (!sale || !resellerMatchesComment(lockedReseller, sale.comment, sale.reseller_name)) return;
+          if (!saleOwnedByReseller(sale, lockedReseller, resellers, base.id)) return;
           ownerId = lockedReseller.id;
           seller = lockedReseller;
         }
