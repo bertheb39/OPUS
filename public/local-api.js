@@ -2206,7 +2206,7 @@ const AUTO_RUN_SCRIPT = 'opus-auto-run';
 const AUTO_SCHEDULER = 'opus-auto-assign';
 const AUTO_MARK = 'OPUS-AUTO';
 // Incrémenter quand le texte des scripts routeur change : force la réinstallation.
-const AUTO_SCRIPT_VERSION = 2;
+const AUTO_SCRIPT_VERSION = 3;
 
 function autoRuleBase(resellerId) {
   return `opus-auto-${Number(resellerId) || 0}`;
@@ -2242,12 +2242,12 @@ function autoRuleSource(resellerId, keys) {
     `# ${AUTO_MARK} revendeur ${Number(resellerId)} : genere par Tickets, ne pas modifier`,
     `:local keys {${list}}`,
     `:local out "#${AUTO_MARK}\\n"`,
-    ':foreach u in=[/ip hotspot user find] do={',
+    // Filtre moteur : les tickets deja consommes (trafic) sont exclus avant
+    // la boucle — evite des dizaines de milliers de lectures par passage.
+    ':foreach u in=[/ip hotspot user find where (bytes-in = 0 and bytes-out = 0)] do={',
     ':local c [/ip hotspot user get $u comment]',
-    ':local bi [/ip hotspot user get $u bytes-in]',
-    ':local bo [/ip hotspot user get $u bytes-out]',
     ':local up [:tostr [/ip hotspot user get $u uptime]]',
-    ':if (($bi = 0) and ($bo = 0) and (($up = "0s") or ($up = "00:00:00") or ($up = "")) and ([:pick $c 0 3] != "AP>")) do={',
+    ':if ((($up = "0s") or ($up = "00:00:00") or ($up = "")) and ([:pick $c 0 3] != "AP>")) do={',
     ':foreach k in=$keys do={',
     ':local L [:len $c]',
     ':local K [:len $k]',
@@ -2305,7 +2305,7 @@ async function installAutoAssignOnRouter(router, rules) {
   ]], 15000);
   const schedId = (sched[0]?.rows || [])[0]?.['.id'];
   if (rules.length) {
-    const words = ['=interval=2m', `=on-event=/system script run ${AUTO_RUN_SCRIPT}`, '=start-time=startup'];
+    const words = ['=interval=5m', `=on-event=/system script run ${AUTO_RUN_SCRIPT}`, '=start-time=startup'];
     if (schedId) commands.push(['/system/scheduler/set', `=.id=${schedId}`, ...words]);
     else commands.push(['/system/scheduler/add', `=name=${AUTO_SCHEDULER}`, ...words, `=comment=${AUTO_MARK}`]);
   } else if (schedId) {
