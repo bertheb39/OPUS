@@ -2139,6 +2139,25 @@ const manifestPublishQueue = new Map();
 // attribué. Ambigu (plusieurs revendeurs) ou déjà attribué : on ne touche pas.
 let autoAssignRunning = null;
 
+// Dernier passage visible pour l’admin (les échecs sont sinon silencieux).
+const autoAssignStatusKey = 'opus.autoAssignStatus';
+
+function readAutoAssignStatus() {
+  try {
+    return JSON.parse(localStorage.getItem(autoAssignStatusKey) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function writeAutoAssignStatus(status) {
+  try {
+    localStorage.setItem(autoAssignStatusKey, JSON.stringify(status));
+  } catch {
+    // Indicateur seulement : sans stockage, le statut ne sera pas affiché.
+  }
+}
+
 // Réglage : revendeurs inclus + empreinte des scripts installés par routeur.
 async function autoAssignConfig() {
   const row = await getOne('settings', 'auto-assign');
@@ -2309,6 +2328,8 @@ async function runAutoAssign() {
     const at = new Date().toISOString();
     const fresh = [];
     const touched = new Set();
+    let readOk = 0;
+    let readFail = 0;
     for (const routerId of routerIds) {
       const router = routers.find((item) => Number(item.id) === routerId);
       if (!router) continue;
@@ -2320,7 +2341,9 @@ async function runAutoAssign() {
           listHotspotUsers(router),
           activeHotspotNames(router),
         ]);
+        readOk += 1;
       } catch {
+        readFail += 1;
         continue;
       }
       const sold = new Set(sales.filter((sale) => Number(sale.router_id) === routerId).map((sale) => sale.code));
@@ -2353,7 +2376,14 @@ async function runAutoAssign() {
       await putMany('assigned', fresh);
       touched.forEach((resellerId) => publishAssignmentsLater(resellerId));
     }
-    return { count: fresh.length, enabled: true };
+    const unreachable = routerIds.length > 0 && readOk === 0 && readFail > 0;
+    const status = {
+      at: Date.now(),
+      ok: !unreachable,
+      error: unreachable ? 'Routeur injoignable — nouvel essai dans 2 min.' : '',
+    };
+    writeAutoAssignStatus(status);
+    return { count: fresh.length, enabled: true, status };
   })().finally(() => {
     autoAssignRunning = null;
   });
@@ -4212,12 +4242,21 @@ async function handle(method, url, body) {
     const config = await autoAssignConfig();
     await saveAutoAssignConfig({ resellerIds, routers: config.routers });
     const result = await runAutoAssign().catch(() => ({ count: 0 }));
-    return ok({ resellerIds, enabled: resellerIds.length > 0, count: result.count || 0 });
+    return ok({
+      resellerIds,
+      enabled: resellerIds.length > 0,
+      count: result.count || 0,
+      status: result.status || readAutoAssignStatus(),
+    });
   }
 
   if (method === 'POST' && path === '/api/admin/auto-assign/run') {
     const result = await runAutoAssign().catch(() => ({ count: 0, enabled: false }));
-    return ok({ enabled: Boolean(result.enabled), count: result.count || 0 });
+    return ok({
+      enabled: Boolean(result.enabled),
+      count: result.count || 0,
+      status: result.status || readAutoAssignStatus(),
+    });
   }
 
   if (method === 'POST' && path === '/api/admin/lots') {

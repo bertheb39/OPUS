@@ -360,6 +360,7 @@ async function saveAutoAssign(form) {
   const resellerIds = [...new Set([...checked, ...kept])];
   const result = await api('/api/admin/auto-assign', { method: 'POST', body: { resellerIds } });
   state.autoAssignIds = result.resellerIds || [];
+  state.autoAssignStatus = result.status || null;
   if (result.count > 0) {
     showToast(`${result.count} ticket(s) attribué(s) automatiquement.`, 'ok');
     await refresh('', { light: true });
@@ -372,12 +373,19 @@ async function saveAutoAssign(form) {
 
 function renderAutoAssign() {
   const count = (state.autoAssignIds || []).length;
+  const status = state.autoAssignStatus;
+  const statusLine = status && count
+    ? (status.ok === false
+      ? `<p class="meta meta-warn">⚠ ${esc(status.error || 'Routeur injoignable.')}</p>`
+      : `<p class="meta">Dernier passage : ${status.at ? new Date(status.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—'}</p>`)
+    : '';
   return `
     <section class="card">
       <h2>Attribution automatique</h2>
       <p class="meta">${count
         ? `${count} revendeur${count > 1 ? 's' : ''} inclus — les tickets libres à leur nom leur sont attribués toutes les 2 minutes.`
         : 'Désactivée — les tickets libres à mot-clé ne sont attribués à personne.'}</p>
+      ${statusLine}
       <div class="actions">
         <button type="button" data-action="auto-assign">Gérer</button>
       </div>
@@ -1238,6 +1246,7 @@ async function loadWorkspace(options = {}) {
     }),
     api('/api/admin/auto-assign').then((auto) => {
       state.autoAssignIds = auto.resellerIds || [];
+      state.autoAssignStatus = auto.status || null;
     }).catch(() => {}),
   ];
   // Sur Recettes : pas besoin de recharger toute la liste Rapport (sync déjà dans recettes).
@@ -2717,9 +2726,14 @@ async function autoAssignTick() {
   if (!state.authed || !(state.autoAssignIds || []).length) return;
   try {
     const result = await api('/api/admin/auto-assign/run', { method: 'POST' });
+    const wasDown = state.autoAssignStatus && state.autoAssignStatus.ok === false;
+    state.autoAssignStatus = result.status || state.autoAssignStatus;
+    const isDown = state.autoAssignStatus && state.autoAssignStatus.ok === false;
     if (result.count > 0) {
       showToast(`${result.count} ticket(s) attribué(s) automatiquement.`, 'ok');
       await refresh('', { light: true });
+    } else if (wasDown !== isDown && state.tab === 'resellers') {
+      render();
     }
   } catch {
     // Routeur injoignable : on réessaiera au prochain passage.
