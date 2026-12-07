@@ -2533,7 +2533,7 @@ async function readAutoAssignKeys(router, resellerId) {
   return source.split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.startsWith('#') && !line.startsWith(`#${AUTO_MARK}`))
-    .map((line) => commentKey(line.slice(1)))
+    .map((line) => String(line.slice(1)).trim())
     .filter(Boolean);
 }
 
@@ -2590,7 +2590,9 @@ async function publishResellerAssignmentManifest(resellerId) {
   const router = await getOne('routers', Number(reseller.router_id));
   if (!router || !router.host) return false;
   const rows = (await getAll('assigned')).filter((item) => Number(item.reseller_id) === id);
-  const keys = [...new Set(rows.map((item) => commentKey(item.comment)).filter(Boolean))]
+  // Commentaires BRUTS dans le manifeste : le téléphone les requête en
+  // ?comment= exact — plus besoin du dump complet des utilisateurs.
+  const keys = [...new Set(rows.map((item) => String(item.comment || '').trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'fr'));
   const names = rows.map((item) => String(item.name || '').trim()).filter(Boolean)
     .sort((a, b) => a.localeCompare(b, 'fr'));
@@ -2651,7 +2653,8 @@ function readAssignmentStamp(resellerId) {
 }
 
 async function applyAssignmentManifest(reseller, router, baseRouter, keys) {
-  const wanted = new Set(keys);
+  const rawKeys = [...new Set((keys || []).map((key) => String(key || '').trim()).filter(Boolean))];
+  const wanted = new Set(rawKeys.map((key) => commentKey(key)).filter(Boolean));
   const resellerId = Number(reseller.id);
   const [sales, existing] = await Promise.all([getAll('sales'), getAll('assigned')]);
   const sold = new Set(
@@ -2674,9 +2677,37 @@ async function applyAssignmentManifest(reseller, router, baseRouter, keys) {
   }
   const knownIds = new Set(mine.map((item) => item.id));
   let added = 0;
-  // Le dump complet n'est refait que si le cache (2 min) a expiré — pas forcé :
-  // forcer à chaque manifeste saturait l'API pendant les ventes.
-  const rows = await listHotspotUsers(router);
+  // Requêtes ciblées par commentaire — une seule connexion pour tout le
+  // manifeste au lieu du dump complet des utilisateurs (jusqu'à ~60 s).
+  const rows = [];
+  const seenNames = new Set();
+  const collect = (list) => {
+    (list || []).forEach((row) => {
+      if (row && row.name && !seenNames.has(row.name)) {
+        seenNames.add(row.name);
+        rows.push(row);
+      }
+    });
+  };
+  const queries = [];
+  rawKeys.forEach((raw) => {
+    const variants = /^AP>/i.test(raw) ? [raw] : [raw, `AP>${raw}`];
+    variants.forEach((comment) => {
+      queries.push([
+        '/ip/hotspot/user/print',
+        `?comment=${comment}`,
+        '=.proplist=name,password,profile,comment,uptime,bytes-in,bytes-out',
+      ]);
+    });
+  });
+  if (queries.length && queries.length <= 160) {
+    const results = await routerRun(router, queries, 30000);
+    (results || []).forEach((result) => collect(result?.rows));
+  }
+  // Clé tout en capitales = ancien manifeste normalisé ou commentaire tout
+  // en capitales : le dump reste nécessaire pour la retrouver exactement.
+  const needsDump = queries.length > 160 || rawKeys.some((key) => !/[a-zà-öø-ÿ]/.test(key));
+  if (needsDump) collect(await listHotspotUsers(router));
   for (const row of rows) {
     if (!row.name || sold.has(String(row.name).trim().toLowerCase()) || ticketConsumed(row)) continue;
     if (!wanted.has(commentKey(row.comment))) continue;
