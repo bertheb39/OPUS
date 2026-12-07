@@ -1393,3 +1393,171 @@ if (app) {
     if (end) end.value = defaultEndForPlan(field.form.elements.plan.value, field.form.elements.months.value);
   });
 }
+
+// --- Alerte nouvelles demandes de licence : badge + sonnerie + notification ---
+const licenseRequestSeenKey = 'opus.licenseRequestsSeen';
+const licenseRequestBaseTitle = document.title;
+let requestWatchTimer = null;
+let requestWatchCount = 0;
+let requestAudioCtx = null;
+
+function readSeenRequests() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(licenseRequestSeenKey) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+function writeSeenRequests(set) {
+  localStorage.setItem(licenseRequestSeenKey, JSON.stringify([...set].slice(-300)));
+}
+
+function paintRequestBadge() {
+  const n = requestWatchCount;
+  const targets = [
+    document.getElementById('to-clients'),
+    ...document.querySelectorAll('[data-action="tab"][data-tab="clients"]'),
+  ];
+  targets.forEach((el) => {
+    if (!el) return;
+    let badge = el.querySelector('.nav-badge');
+    if (!n) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'nav-badge';
+      el.classList.add('has-nav-badge');
+      el.appendChild(badge);
+    }
+    badge.textContent = n > 9 ? '9+' : String(n);
+  });
+  document.title = n ? `(${n}) ${licenseRequestBaseTitle}` : licenseRequestBaseTitle;
+}
+
+function ensureAlertAudio() {
+  if (!requestAudioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    requestAudioCtx = new Ctx();
+  }
+  if (requestAudioCtx.state === 'suspended') requestAudioCtx.resume().catch(() => {});
+  return requestAudioCtx;
+}
+document.addEventListener('pointerdown', () => ensureAlertAudio(), true);
+
+// Trois double-bips bien audibles générés sans fichier son.
+function ringLicenseAlert() {
+  const ctx = ensureAlertAudio();
+  if (!ctx) return;
+  for (let i = 0; i < 3; i += 1) {
+    [880, 1174.66].forEach((freq, k) => {
+      const at = ctx.currentTime + i * 1.1 + k * 0.28;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.55, at + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + 0.26);
+    });
+  }
+}
+
+async function ensureNotifyPermission() {
+  try {
+    const local = window.Capacitor?.Plugins?.LocalNotifications;
+    if (local) {
+      await local.createChannel({
+        id: 'licenses', name: 'Demandes de licence',
+        description: 'Nouvelles demandes d’achat de licence',
+        importance: 5, vibration: true, visibility: 1,
+      });
+      const perm = await local.checkPermissions();
+      if (perm.display !== 'granted') await local.requestPermissions();
+      return;
+    }
+  } catch { /* repli web */ }
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      await Notification.requestPermission();
+    }
+  } catch { /* silencieux */ }
+}
+
+async function fireLicenseNotification(title, body) {
+  try {
+    const local = window.Capacitor?.Plugins?.LocalNotifications;
+    if (local) {
+      await local.schedule({
+        notifications: [{
+          id: Math.floor(Math.random() * 2147483647),
+          title, body, channelId: 'licenses',
+          schedule: { at: new Date(Date.now() + 120) },
+        }],
+      });
+      return;
+    }
+  } catch { /* repli web */ }
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification(title, { body });
+    }
+  } catch { /* silencieux */ }
+}
+
+let notifyPermissionAsked = false;
+
+async function pollLicenseRequests() {
+  if (typeof isFounderOperator !== 'function' || !isFounderOperator() || !readOperatorAuth()) return;
+  if (!notifyPermissionAsked) {
+    notifyPermissionAsked = true;
+    ensureNotifyPermission();
+  }
+  let requests = [];
+  try {
+    requests = await loadLicenseRequests();
+  } catch {
+    return;
+  }
+  const pending = requests.filter((item) => item.status === 'pending');
+  const seen = readSeenRequests();
+  const fresh = pending.filter((item) => !seen.has(item.id));
+  pending.forEach((item) => seen.add(item.id));
+  writeSeenRequests(seen);
+  requestWatchCount = pending.length;
+  if (typeof state !== 'undefined') state.licenseRequests = requests;
+  paintRequestBadge();
+  if (!fresh.length) return;
+  const firstReq = fresh[0];
+  const offer = typeof requestOfferLine === 'function' ? requestOfferLine(firstReq) : '';
+  fresh.forEach((item) => {
+    const line = typeof requestOfferLine === 'function' ? requestOfferLine(item) : (item.plan || '');
+    showToast(`Nouvelle demande de licence : ${item.clientName || 'Client'} — ${line}`, 'ok', 8000);
+  });
+  ringLicenseAlert();
+  try { navigator.vibrate?.([250, 120, 250, 120, 250]); } catch { /* ignore */ }
+  fireLicenseNotification(
+    fresh.length > 1 ? `${fresh.length} nouvelles demandes de licence` : 'Nouvelle demande de licence',
+    `${firstReq.clientName || 'Client'} — ${offer}`,
+  );
+}
+
+function startLicenseRequestWatcher() {
+  if (requestWatchTimer) return;
+  requestWatchTimer = setInterval(pollLicenseRequests, 45000);
+  pollLicenseRequests();
+}
+startLicenseRequestWatcher();
+
+// Le badge doit être repeint après chaque rendu (le dock est reconstruit).
+const paintLicenseBadgeBase = typeof paintLicenseBadge === 'function' ? paintLicenseBadge : null;
+paintLicenseBadge = function paintLicenseBadge() {
+  if (paintLicenseBadgeBase) paintLicenseBadgeBase();
+  paintRequestBadge();
+};

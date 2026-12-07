@@ -118,6 +118,28 @@ header #to-clients[hidden] {
   display: none !important;
 }
 
+.has-nav-badge {
+  position: relative;
+}
+
+.nav-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #b42318;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
 header #to-clients:not(.is-current) {
   background: transparent;
   color: white;
