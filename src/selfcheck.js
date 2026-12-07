@@ -308,6 +308,26 @@ assert.equal(local.resellerRouterUserName({ id: 3, hmp_name: '' }), 'vendeur-ven
 assert.ok(local.resellerRouterUserName({ id: 1, hmp_name: 'x'.repeat(80) }).length <= 32);
 assert.match(local.generateRouterPassword(), /^[A-Za-z0-9]{16}$/);
 assert.notEqual(local.generateRouterPassword(), local.generateRouterPassword());
+
+// Attribution des ventes : en cas d'ambiguïté le revendeur le plus spécifique
+// gagne — jamais un choix arbitraire.
+const duel = [
+  { id: 1, router_id: 7, hmp_name: 'KM', active: 1 },
+  { id: 2, router_id: 7, hmp_name: 'A-KM', active: 1 },
+];
+const hit = (name) => ({ comment: `vc-1-01.01.26-${name}`, resellerLabel: name });
+assert.equal(local.matchResellerForScript(hit('A-KM'), duel, 7).id, 2);
+assert.equal(local.matchResellerForScript(hit('KM'), duel, 7).id, 1);
+assert.equal(local.matchResellerForScript(hit('X'), duel, 7), null);
+// Un vendeur suffixe du nom d'un autre ne vole pas sa vente.
+const suffix = [
+  { id: 1, router_id: 7, hmp_name: 'KABORE', active: 1 },
+  { id: 2, router_id: 7, hmp_name: 'ISSOUF KABORE', active: 1 },
+];
+assert.equal(local.matchResellerForScript(hit('ISSOUF KABORE'), suffix, 7).id, 2);
+assert.equal(local.matchResellerForScript(hit('KABORE'), suffix, 7).id, 1);
+// Routeur différent : jamais d'attribution croisée.
+assert.equal(local.matchResellerForScript(hit('KM'), duel, 9), null);
 assert.deepEqual(j(local.monthCodesMap({ hmp_codes: { '2026-02': { '3h': '864' } } }, '2026-02')), { '3h': '864' });
 assert.deepEqual(j(local.monthCodesMap({}, '2026-02')), {});
 

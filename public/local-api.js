@@ -505,15 +505,41 @@ function resellerMatchesComment(reseller, comment, label = '') {
   });
 }
 
+// Score de correspondance commentaire ↔ revendeur : l'étiquette extraite du
+// commentaire (tip) fait foi, puis le commentaire entier, puis le suffixe ; à
+// type égal la clé la plus longue gagne (« ISSOUF KABORE » bat « KABORE »).
+function resellerCommentScore(reseller, comment, label = '') {
+  const text = commentKey(stripAppCommentMark(comment));
+  const tip = commentKey(label || resellerNameFromComment(comment));
+  let best = 0;
+  resellerSaleLabels(reseller).forEach((name) => {
+    const key = commentKey(name);
+    if (!key) return;
+    if (tip === key) best = Math.max(best, 10000 + key.length);
+    else if (text === key) best = Math.max(best, 8000 + key.length);
+    else if (commentMatchesName(comment, name)) best = Math.max(best, key.length);
+  });
+  return best;
+}
+
+// Choisit le revendeur le PLUS SPÉCIFIQUE parmi les correspondances — jamais un
+// choix arbitraire quand un commentaire en désigne plusieurs.
 function matchResellerForScript(entry, resellers, routerId) {
   const label = entry.resellerLabel || resellerNameFromComment(entry.comment);
-  const candidates = resellers.filter((item) => (
-    Number(item.router_id) === Number(routerId)
-    && resellerMatchesComment(item, entry.comment, label)
-  ));
-  if (!candidates.length) return null;
-  const active = candidates.find((item) => item.active === 1);
-  return active || candidates[0];
+  let winner = null;
+  let best = 0;
+  for (const item of resellers) {
+    if (Number(item.router_id) !== Number(routerId)) continue;
+    const score = resellerCommentScore(item, entry.comment, label);
+    if (!score) continue;
+    const upgrade = score > best
+      || (score === best && winner && winner.active !== 1 && item.active === 1);
+    if (upgrade) {
+      winner = item;
+      best = score;
+    }
+  }
+  return winner;
 }
 
 async function rematchOrphanScriptSales() {
@@ -2346,10 +2372,13 @@ async function runAutoAssign() {
         readFail += 1;
         continue;
       }
-      const sold = new Set(sales.filter((sale) => Number(sale.router_id) === routerId).map((sale) => sale.code));
+      const sold = new Set(sales
+        .filter((sale) => Number(sale.router_id) === routerId)
+        .map((sale) => String(sale.code || '').trim().toLowerCase()));
       const book = await exactCommentOwners(routerId);
       for (const row of rows) {
-        if (!row.name || sold.has(row.name) || activeNames.has(row.name) || ticketConsumed(row)) continue;
+        if (!row.name || sold.has(String(row.name).trim().toLowerCase())
+          || activeNames.has(row.name) || ticketConsumed(row)) continue;
         if (commentMarksAppSale(row.comment)) continue;
         const id = `${routerId}:${row.name}`;
         if (takenIds.has(id)) continue;
@@ -2608,7 +2637,9 @@ async function applyAssignmentManifest(reseller, router, baseRouter, keys) {
   const resellerId = Number(reseller.id);
   const [sales, existing] = await Promise.all([getAll('sales'), getAll('assigned')]);
   const sold = new Set(
-    sales.filter((sale) => Number(sale.router_id) === Number(baseRouter.id)).map((sale) => sale.code),
+    sales
+      .filter((sale) => Number(sale.router_id) === Number(baseRouter.id))
+      .map((sale) => String(sale.code || '').trim().toLowerCase()),
   );
   const mine = existing.filter((item) => Number(item.reseller_id) === resellerId);
   const kept = (item) => item.handed_at || item.channel === 'AP';
@@ -2627,7 +2658,7 @@ async function applyAssignmentManifest(reseller, router, baseRouter, keys) {
   const knownIds = new Set(mine.map((item) => item.id));
   let added = 0;
   for (const row of rows) {
-    if (!row.name || sold.has(row.name) || ticketConsumed(row)) continue;
+    if (!row.name || sold.has(String(row.name).trim().toLowerCase()) || ticketConsumed(row)) continue;
     if (!wanted.has(commentKey(row.comment))) continue;
     const id = `${baseRouter.id}:${row.name}`;
     if (knownIds.has(id)) continue;
@@ -2695,7 +2726,9 @@ async function syncResellerAssignedNow(reseller) {
 
   const [sales, existing] = await Promise.all([getAll('sales'), getAll('assigned')]);
   const sold = new Set(
-    sales.filter((sale) => Number(sale.router_id) === Number(baseRouter.id)).map((sale) => sale.code),
+    sales
+      .filter((sale) => Number(sale.router_id) === Number(baseRouter.id))
+      .map((sale) => String(sale.code || '').trim().toLowerCase()),
   );
   const mine = existing.filter((item) => Number(item.reseller_id) === Number(reseller.id));
   const knownComments = new Set(mine.map((item) => commentKey(item.comment)).filter(Boolean));
@@ -2711,7 +2744,7 @@ async function syncResellerAssignedNow(reseller) {
       continue;
     }
     for (const row of rows) {
-      if (!row.name || sold.has(row.name) || ticketConsumed(row)) continue;
+      if (!row.name || sold.has(String(row.name).trim().toLowerCase()) || ticketConsumed(row)) continue;
       const key = commentKey(row.comment);
       if (!empty && key && !knownComments.has(key)) continue;
       const id = `${baseRouter.id}:${row.name}`;
@@ -4177,7 +4210,9 @@ async function handle(method, url, body) {
     const sales = await getAll('sales');
     const assigned = await getAll('assigned');
     const book = await exactCommentOwners(router.id);
-    const sold = new Set(sales.filter((sale) => sale.router_id === router.id).map((sale) => sale.code));
+    const sold = new Set(sales
+      .filter((sale) => sale.router_id === router.id)
+      .map((sale) => String(sale.code || '').trim().toLowerCase()));
     const onRouter = assigned.filter((item) => Number(item.router_id) === Number(router.id));
     const taken = new Set(onRouter.map((item) => item.name));
     const ticketOwner = new Map(onRouter.map((item) => [item.name, Number(item.reseller_id)]));
@@ -4211,7 +4246,8 @@ async function handle(method, url, body) {
       group.tickets.forEach((row) => {
         const ownerId = ticketOwner.get(row.name);
         if (ownerId) ownerIds.add(Number(ownerId));
-        if (sold.has(row.name) || taken.has(row.name) || activeNames.has(row.name) || ticketConsumed(row)) return;
+        if (sold.has(String(row.name).trim().toLowerCase()) || taken.has(row.name)
+          || activeNames.has(row.name) || ticketConsumed(row)) return;
         count += 1;
       });
       if (!count) return;
@@ -4283,12 +4319,15 @@ async function handle(method, url, body) {
       getAll('sales'),
       getAll('assigned'),
     ]);
-    const sold = new Set(sales.filter((sale) => sale.router_id === router.id).map((sale) => sale.code));
+    const sold = new Set(sales
+      .filter((sale) => sale.router_id === router.id)
+      .map((sale) => String(sale.code || '').trim().toLowerCase()));
     const takenIds = new Set(assignedNow.map((item) => item.id));
     const at = new Date().toISOString();
     const fresh = [];
     for (const row of rows) {
-      if (!wanted.has(commentKey(row.comment)) || sold.has(row.name) || activeNames.has(row.name) || ticketConsumed(row)) continue;
+      if (!wanted.has(commentKey(row.comment)) || sold.has(String(row.name).trim().toLowerCase())
+        || activeNames.has(row.name) || ticketConsumed(row)) continue;
       if (otherOwnersOf(book, row.comment, reseller.id).length) continue;
       const id = `${router.id}:${row.name}`;
       if (takenIds.has(id)) continue;
