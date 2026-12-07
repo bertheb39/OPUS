@@ -4541,21 +4541,6 @@ async function handle(method, url, body) {
     const router = routers.find((item) => Number(item.id) === routerId);
     if (!router) return fail(400, 'Choisissez le routeur à vérifier.');
     if (!router.host) return fail(400, 'Adresse du routeur manquante.');
-    let scriptHit = null;
-    try {
-      scriptHit = await findSaleScriptForCode(router, code);
-    } catch (error) {
-      return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
-    }
-    if (scriptHit) {
-      return ok({
-        status: 'sold',
-        code,
-        date: scriptHit.date,
-        time: scriptHit.time || '',
-        message: formatVenduMessage(scriptHit.date, scriptHit.time),
-      });
-    }
     const existingSale = await findSaleForCode(routerId, code);
     if (existingSale) {
       return ok({
@@ -4565,6 +4550,38 @@ async function handle(method, url, body) {
         time: '',
         message: formatVenduMessage(existingSale.connected_at || existingSale.sale_date || existingSale.created_at),
       });
+    }
+    // Lecture ciblée du ticket — le journal n'est chargé qu'en cas de
+    // consommation, pour dater la connexion.
+    let userRow = null;
+    try {
+      const found = await routerRun(router, [[
+        '/ip/hotspot/user/print',
+        `?name=${code}`,
+        '=.proplist=name,uptime,bytes-in,bytes-out',
+      ]], 8000);
+      userRow = found[0]?.rows?.[0] || null;
+    } catch (error) {
+      return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
+    }
+    if (!userRow || ticketConsumed(userRow)) {
+      let scriptHit = null;
+      try {
+        scriptHit = await findSaleScriptForCode(router, code);
+      } catch (error) {
+        return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
+      }
+      if (scriptHit) {
+        return ok({
+          status: 'sold',
+          code,
+          date: scriptHit.date,
+          time: scriptHit.time || '',
+          message: formatVenduMessage(scriptHit.date, scriptHit.time),
+        });
+      }
+      if (!userRow) return fail(404, 'Ticket introuvable sur ce routeur (pas encore remis ou autre routeur).');
+      return ok({ status: 'sold', code, date: '', time: '', message: 'Ce ticket est déjà utilisé.' });
     }
     const [assignedList, resellers, profiles] = await Promise.all([
       getAll('assigned'),
@@ -4927,22 +4944,6 @@ async function handle(method, url, body) {
     const baseRouter = await getOne('routers', reseller.router_id);
     const router = routerForReseller(baseRouter, reseller);
     if (!router || !router.host) return fail(400, 'Adresse du routeur manquante pour ce revendeur.');
-    let scriptHit = null;
-    try {
-      scriptHit = await findSaleScriptForCode(router, code);
-    } catch (error) {
-      return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
-    }
-    if (scriptHit) {
-      await syncHapSales({ resellerId: reseller.id, force: false });
-      return ok({
-        status: 'sold',
-        code,
-        date: scriptHit.date,
-        time: scriptHit.time || '',
-        message: formatVenduMessage(scriptHit.date, scriptHit.time),
-      });
-    }
     const existingSale = await findSaleForCode(reseller.router_id, code);
     if (existingSale) {
       return ok({
@@ -4952,6 +4953,39 @@ async function handle(method, url, body) {
         time: '',
         message: formatVenduMessage(existingSale.connected_at || existingSale.sale_date || existingSale.created_at),
       });
+    }
+    // Lecture ciblée du ticket : uptime/trafic suffit — le dump des journaux
+    // ne sert qu'en cas de consommation, pour dater la connexion.
+    let userRow = null;
+    try {
+      const found = await routerRun(router, [[
+        '/ip/hotspot/user/print',
+        `?name=${code}`,
+        '=.proplist=name,uptime,bytes-in,bytes-out',
+      ]], 8000);
+      userRow = found[0]?.rows?.[0] || null;
+    } catch (error) {
+      return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
+    }
+    if (!userRow || ticketConsumed(userRow)) {
+      let scriptHit = null;
+      try {
+        scriptHit = await findSaleScriptForCode(router, code);
+      } catch (error) {
+        return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
+      }
+      if (scriptHit) {
+        await syncHapSales({ resellerId: reseller.id, force: false });
+        return ok({
+          status: 'sold',
+          code,
+          date: scriptHit.date,
+          time: scriptHit.time || '',
+          message: formatVenduMessage(scriptHit.date, scriptHit.time),
+        });
+      }
+      if (!userRow) return fail(404, 'Ticket introuvable pour votre compte (pas encore remis ou autre revendeur).');
+      return ok({ status: 'sold', code, date: '', time: '', message: 'Ce ticket est déjà utilisé.' });
     }
     const ticket = (await getAll('assigned')).find((item) => (
       Number(item.reseller_id) === Number(reseller.id)
@@ -4989,15 +5023,31 @@ async function handle(method, url, body) {
     if (await saleExistsForCode(reseller.router_id, code)) {
       return fail(400, 'Ce ticket est déjà comptabilisé. Annulation impossible.');
     }
-    let scriptHit = null;
+    let userRow = null;
     try {
-      scriptHit = await findSaleScriptForCode(router, code);
+      const found = await routerRun(router, [[
+        '/ip/hotspot/user/print',
+        `?name=${code}`,
+        '=.proplist=name,uptime,bytes-in,bytes-out',
+      ]], 8000);
+      userRow = found[0]?.rows?.[0] || null;
     } catch (error) {
       return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
     }
-    if (scriptHit) {
-      await syncHapSales({ resellerId: reseller.id, force: false });
-      return fail(400, `Ce ticket est déjà connecté depuis le ${scriptHit.date} à ${scriptHit.time}. Annulation impossible.`);
+    // Journal consulté seulement si le ticket semble consommé ou absent —
+    // un ticket vierge n'a pas besoin du dump pour être annulé.
+    if (!userRow || ticketConsumed(userRow)) {
+      let scriptHit = null;
+      try {
+        scriptHit = await findSaleScriptForCode(router, code);
+      } catch (error) {
+        return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
+      }
+      if (scriptHit) {
+        await syncHapSales({ resellerId: reseller.id, force: false });
+        return fail(400, `Ce ticket est déjà connecté depuis le ${scriptHit.date} à ${scriptHit.time}. Annulation impossible.`);
+      }
+      if (userRow) return fail(400, 'Ce ticket est déjà utilisé. Annulation impossible.');
     }
     const ticket = (await getAll('assigned')).find((item) => (
       Number(item.reseller_id) === Number(reseller.id)
