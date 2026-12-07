@@ -6,6 +6,16 @@ import { parseProfileScript, formatSaleComment, generateResellerCode, generateTi
 import { encodeSentence, takeSentence } from './protocol.js';
 import { createHotspotUser, endpointFrom, fetchProfiles, runCommands } from './mikrotik.js';
 
+// Version unique : APP_VERSION (web), package.json et build.gradle doivent rester
+// alignés — sinon le verrou de mise à jour bloque les appareils déjà à jour.
+const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const commonJs = readFileSync(new URL('../public/common.js', import.meta.url), 'utf8');
+const appVersion = (commonJs.match(/APP_VERSION\s*=\s*'([^']+)'/) || [])[1];
+const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
+const gradleVersion = (gradle.match(/versionName\s+"([^"]+)"/) || [])[1];
+assert.equal(appVersion, pkgVersion, `APP_VERSION (${appVersion}) ≠ package.json (${pkgVersion})`);
+assert.equal(gradleVersion, pkgVersion, `versionName (${gradleVersion}) ≠ package.json (${pkgVersion})`);
+
 const script = `:put (",remc,100,24h,100,,Disable,Disable,");
 :local mode "X";
 :local hmpv "v4-ros67";
