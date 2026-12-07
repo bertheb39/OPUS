@@ -2055,7 +2055,7 @@ async function createHotspotUser(router, user) {
     `=profile=${user.profile}`,
     `=limit-uptime=${user.limitUptime}`,
     `=comment=${user.comment}`,
-  ]]);
+  ]], 10000);
 }
 
 function hotspotLoginUrl(host, code, password) {
@@ -2672,9 +2672,11 @@ async function applyAssignmentManifest(reseller, router, baseRouter, keys) {
     }
     return { added: 0, removed };
   }
-  const rows = await listHotspotUsers(router, { force: true });
   const knownIds = new Set(mine.map((item) => item.id));
   let added = 0;
+  // Le dump complet n'est refait que si le cache (2 min) a expiré — pas forcé :
+  // forcer à chaque manifeste saturait l'API pendant les ventes.
+  const rows = await listHotspotUsers(router);
   for (const row of rows) {
     if (!row.name || sold.has(String(row.name).trim().toLowerCase()) || ticketConsumed(row)) continue;
     if (!wanted.has(commentKey(row.comment))) continue;
@@ -3521,7 +3523,7 @@ async function setHotspotUserComment(router, name, comment) {
     '/ip/hotspot/user/set',
     `=.id=${id}`,
     `=comment=${comment}`,
-  ]]);
+  ]], 10000);
   return true;
 }
 
@@ -4875,15 +4877,34 @@ async function handle(method, url, body) {
       .sort((a, b) => a.name.localeCompare(b.name));
     if (!waiting.length) return fail(400, 'Aucun ticket à remettre pour ce forfait.');
     const ticket = waiting[0];
-    let scriptHit = null;
+    // Vérification ciblée : uptime/trafic de CET utilisateur plutôt que le dump
+    // complet des journaux — la remise passe d'un dump (~45 s) à ~2 s. Le journal
+    // ne sert qu'en cas de doute, pour dater la connexion.
+    let userRow = null;
     try {
-      scriptHit = await findSaleScriptForCode(router, ticket.name);
+      const found = await routerRun(router, [[
+        '/ip/hotspot/user/print',
+        `?name=${ticket.name}`,
+        '=.proplist=name,uptime,bytes-in,bytes-out',
+      ]], 8000);
+      userRow = found[0]?.rows?.[0] || null;
     } catch (error) {
       return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
     }
-    if (scriptHit) {
+    if (!userRow || ticketConsumed(userRow)) {
+      let scriptHit = null;
+      try {
+        scriptHit = await findSaleScriptForCode(router, ticket.name);
+      } catch (error) {
+        return fail(502, error.message || 'Impossible de vérifier ce ticket sur le routeur.');
+      }
+      if (scriptHit) {
+        await syncHapSales({ resellerId: reseller.id, force: false });
+        return fail(400, `Ce ticket est déjà connecté depuis le ${scriptHit.date} à ${scriptHit.time}. Ne le remettez pas.`);
+      }
+      if (!userRow) return fail(400, 'Ce ticket n\'est plus sur le routeur.');
       await syncHapSales({ resellerId: reseller.id, force: false });
-      return fail(400, `Ce ticket est déjà connecté depuis le ${scriptHit.date} à ${scriptHit.time}. Ne le remettez pas.`);
+      return fail(400, 'Ce ticket est déjà utilisé. Ne le remettez pas.');
     }
     try {
       await setHotspotUserComment(router, ticket.name, appSaleComment(ticket.comment));
