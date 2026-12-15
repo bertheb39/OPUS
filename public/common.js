@@ -881,6 +881,7 @@ async function openAboutSheet() {
       <img class="about-logo" src="Logo.png?v=1" alt="" width="112" height="112">
       <p class="about-name" id="about-title">HORIZON&nbsp;TEAM</p>
       <p class="about-line">Cette application est conçue par <strong>HORIZON&nbsp;TEAM</strong></p>
+      <p class="about-version">Version ${esc(APP_VERSION)}</p>
       <div class="about-contacts">
         <button type="button" class="about-wa" data-about-wa disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2A8.7 8.7 0 0 0 4.6 16.3L3.4 20.6l4.4-1.2A8.8 8.8 0 1 0 12 3.2zm4.9 12.3c-.2.6-1.2 1.1-1.7 1.2-.4.1-1 .1-1.6-.1-.4-.1-.8-.3-1.4-.5-2.5-1.1-4.1-3.6-4.2-3.7-.1-.2-1-1.3-1-2.5s.6-1.8.9-2c.2-.2.5-.3.9-.3h.3c.2 0 .4 0 .6.4.2.5.7 1.7.8 1.8.1.1.1.3 0 .4-.1.2-.1.3-.2.4l-.4.4c-.1.1-.2.2-.1.5.1.2.6 1 1.3 1.6.9.8 1.6 1 1.9 1.2.2.1.4.1.5-.1.2-.2.6-.7.7-.9.2-.2.3-.2.5-.1.2.1 1.4.6 1.6.8.2.1.4.2.5.3.1.2.1.6-.1 1.1z"/></svg>
