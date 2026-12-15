@@ -278,6 +278,29 @@ assert.equal(entry.uptimeHint, '3H');
 assert.equal(entry.comment, 'vc-864-11.02.26-HORIZON');
 assert.equal(local.parseSaleScriptName('trop-court'), null);
 assert.equal(local.parseSaleScriptName('11/02/2026-|-09:41:03-|-864-|-100-|-a-|-m-|-24h-|-3H-|-x'), null);
+assert.equal(
+  local.parseSaleScriptName('dec/14/2026-|-09:41:03-|-864-|-100-|-1.2.3.4-|-AA-|-24h-|-3H-|-vc').date,
+  '2026-12-14',
+);
+assert.equal(local.parseSaleScriptName('dec/14/2026-|-09:41:03-|-864-|-100-|-1.2.3.4-|-AA-|-24h-|-3H-|-vc').price, 100);
+assert.equal(local.scriptSalePrice({ price: null }, { price: 500 }), 500);
+assert.equal(local.scriptSalePrice({ price: 0 }, { price: 500 }), 500);
+assert.equal(local.scriptSalePrice({ price: 1000 }, { price: 500 }), 1000);
+assert.deepEqual(j(local.scriptNameBounds('2026-12-14', '2026-12-14')), [{ gt: '2026-12-', lt: '2027-01-' }]);
+assert.deepEqual(
+  local.salesMissingFromRouter(
+    [
+      { id: 1, router_id: 7, script_key: 'keep', sale_date: '2026-12-14' },
+      { id: 2, router_id: 7, script_key: 'gone', sale_date: '2026-12-14' },
+      { id: 3, router_id: 7, script_key: 'old', sale_date: '2026-11-02' },
+    ],
+    [{ scriptName: 'keep' }],
+    7,
+    '2026-12-01',
+    '2026-12-14',
+  ).map((sale) => sale.id),
+  [2],
+);
 assert.equal(local.parseSaleScriptName(scriptName.replace(/-\|-/g, '|--|')).code, '864');
 assert.equal(
   local.scriptConnectedAt({ date: '2026-02-11', time: '09:41:03' }).getTime(),
