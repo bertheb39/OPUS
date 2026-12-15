@@ -354,7 +354,7 @@ function renderActifs() {
           ${clock ? `<span class="actifs-live-clock">${esc(clock)}</span>` : ''}
         </span>
       </div>
-      ${state.actifsWarning ? `<p class="meta">${esc(state.actifsWarning)}</p>` : ''}
+      ${state.actifsWarning ? `<p class="meta" data-actifs-warning>${esc(state.actifsWarning)}</p>` : '<p class="meta" data-actifs-warning hidden></p>'}
       <div data-actifs-body>${state.busy && !state.actifs ? '<p class="meta">Chargement…</p>' : actifsTableHtml(list, { admin: false })}</div>
     </section>
     </div>
@@ -559,8 +559,14 @@ async function loadActifs() {
   try {
     const data = await api('/api/vendeur/actifs');
     if (token !== actifsToken) return;
-    state.actifs = data;
-    state.actifsWarning = data.warning || '';
+    const previous = state.actifs?.sessions || [];
+    if (data.warning && !(data.sessions || []).length && previous.length) {
+      state.actifsWarning = data.warning;
+      state.actifs = { ...state.actifs, warning: data.warning };
+    } else {
+      state.actifs = data;
+      state.actifsWarning = data.warning || '';
+    }
   } catch (error) {
     if (token !== actifsToken) return;
     state.actifsWarning = error.message;
@@ -575,6 +581,11 @@ async function loadActifs() {
     if (live && body) {
       live.innerHTML = `<span class="actifs-live-count">${esc(list.length)} en ligne</span>${clock ? `<span class="actifs-live-clock">${esc(clock)}</span>` : ''}`;
       body.innerHTML = actifsTableHtml(list, { admin: false });
+      const warn = document.querySelector('[data-actifs-warning]');
+      if (warn) {
+        warn.hidden = !state.actifsWarning;
+        warn.textContent = state.actifsWarning || '';
+      }
     } else {
       render();
     }

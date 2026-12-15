@@ -891,6 +891,7 @@ function renderActifs() {
         </span>
       </div>
       <p class="meta">Routeur : <strong>${esc(routerName)}</strong></p>
+      <p class="meta" data-actifs-warning ${state.actifsWarning ? '' : 'hidden'}>${esc(state.actifsWarning || '')}</p>
       <div data-actifs-body>${actifsTableHtml(list, { admin: true })}</div>
     </section>
   `;
@@ -1388,8 +1389,14 @@ async function loadActifs() {
   try {
     const data = await api(`/api/admin/actifs?${params.toString()}`);
     if (token !== actifsToken) return;
-    state.actifs = data;
-    state.actifsWarning = data.warning || '';
+    const previous = state.actifs?.sessions || [];
+    if (data.warning && !(data.sessions || []).length && previous.length) {
+      state.actifsWarning = data.warning;
+      state.actifs = { ...state.actifs, warning: data.warning };
+    } else {
+      state.actifs = data;
+      state.actifsWarning = data.warning || '';
+    }
   } catch (error) {
     if (token !== actifsToken) return;
     state.actifsWarning = error.message;
@@ -1405,7 +1412,10 @@ async function loadActifs() {
       live.innerHTML = `<span class="actifs-live-count">${esc(list.length)} en ligne</span>${clock ? `<span class="actifs-live-clock">${esc(clock)}</span>` : ''}`;
       body.innerHTML = actifsTableHtml(list, { admin: true });
       const warn = document.querySelector('[data-actifs-warning]');
-      if (warn) warn.textContent = state.actifsWarning || '';
+      if (warn) {
+        warn.hidden = !state.actifsWarning;
+        warn.textContent = state.actifsWarning || '';
+      }
     } else {
       render();
     }

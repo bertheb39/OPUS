@@ -344,6 +344,8 @@ assert.equal(local.dedupeSaleRows([
   { router_id: 1, code: 'abc', script_key: 'script-a', connected_at: '2026-12-14 10:00:00', sale_date: '2026-12-14' },
   { router_id: 1, code: 'abc', script_key: 'script-b', connected_at: '2026-12-14 10:00:00', sale_date: '2026-12-14' },
 ]).length, 2);
+assert.equal(local.routerAttemptBudget(0, 2, 20000), 12000);
+assert.equal(local.routerAttemptBudget(0, 2, 10000), 2500);
 assert.deepEqual(j(local.scriptNameBounds('2026-12-14', '2026-12-14')), [
   { gt: '2026-12-', lt: '2027-01-' },
   { gt: 'dec/01/2026', lt: 'jan/01/2027' },

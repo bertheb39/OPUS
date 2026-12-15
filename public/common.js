@@ -977,7 +977,7 @@ function actifsTableHtml(sessions, { admin = false } = {}) {
           </tr>
         </thead>
         <tbody>
-          ${rows || '<tr><td colspan="5" class="empty-row">Aucun client payé connecté pour le moment.</td></tr>'}
+          ${rows || '<tr><td colspan="5" class="empty-row">Aucun client connecté pour le moment.</td></tr>'}
         </tbody>
       </table>
     </div>

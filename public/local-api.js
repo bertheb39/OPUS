@@ -3716,10 +3716,12 @@ async function pendingRemises(resellerId) {
 }
 
 async function listActiveSessions(router) {
+  // Plus de 10 s : sinon la première adresse n’a que 2,5 s et un routeur
+  // lent est déclaré vide alors que des clients sont en ligne.
   const results = await routerRun(router, [[
     '/ip/hotspot/active/print',
     '=.proplist=user,address,mac-address,uptime,idle-time,bytes-in,bytes-out,server,login-by,comment',
-  ]], 10000);
+  ]], 20000);
   return results[0]?.rows || [];
 }
 
