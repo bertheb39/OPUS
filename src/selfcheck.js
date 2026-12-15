@@ -277,7 +277,18 @@ assert.equal(entry.validity, '24h');
 assert.equal(entry.uptimeHint, '3H');
 assert.equal(entry.comment, 'vc-864-11.02.26-HORIZON');
 assert.equal(local.parseSaleScriptName('trop-court'), null);
-assert.equal(local.parseSaleScriptName('11/02/2026-|-09:41:03-|-864-|-100-|-a-|-m-|-24h-|-3H-|-x'), null);
+assert.equal(
+  local.parseSaleScriptName('11/02/2026-|-09:41:03-|-864-|-100-|-a-|-m-|-24h-|-3H-|-x').date,
+  '2026-02-11',
+);
+assert.equal(
+  local.parseSaleScriptName('2026-12-14-|-08:00:00-|-abc234-|-200').price,
+  200,
+);
+assert.equal(
+  local.parseSaleScriptName('14.12.2026-|-08:00:00-|-abc234-|-200').date,
+  '2026-12-14',
+);
 assert.equal(
   local.parseSaleScriptName('dec/14/2026-|-09:41:03-|-864-|-100-|-1.2.3.4-|-AA-|-24h-|-3H-|-vc').date,
   '2026-12-14',
@@ -286,7 +297,10 @@ assert.equal(local.parseSaleScriptName('dec/14/2026-|-09:41:03-|-864-|-100-|-1.2
 assert.equal(local.scriptSalePrice({ price: null }, { price: 500 }), 500);
 assert.equal(local.scriptSalePrice({ price: 0 }, { price: 500 }), 500);
 assert.equal(local.scriptSalePrice({ price: 1000 }, { price: 500 }), 1000);
-assert.deepEqual(j(local.scriptNameBounds('2026-12-14', '2026-12-14')), [{ gt: '2026-12-', lt: '2027-01-' }]);
+assert.deepEqual(j(local.scriptNameBounds('2026-12-14', '2026-12-14')), [
+  { gt: '2026-12-', lt: '2027-01-' },
+  { gt: 'dec/01/2026', lt: 'jan/01/2027' },
+]);
 assert.deepEqual(
   local.salesMissingFromRouter(
     [

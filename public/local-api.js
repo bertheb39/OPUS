@@ -218,35 +218,56 @@ const SALE_MONTHS = {
   jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
   jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
 };
+const SALE_MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-// Le routeur écrit soit 2026-12-14 (RouterOS 7), soit dec/14/2026 (RouterOS 6).
+function saleIsoDate(year, month, day) {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!Number.isInteger(y) || m < 1 || m > 12 || d < 1 || d > 31) return '';
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return '';
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+// Mêmes dates que Hotspot Manager Pro : ISO, dec/14/2026, 14/12/2026, 14.12.2026.
 function normalizeSaleScriptDate(value) {
-  const raw = String(value || '').trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-  const named = raw.match(/^([a-z]{3})\/(\d{1,2})\/(\d{4})$/i);
-  if (!named) return '';
-  const month = SALE_MONTHS[named[1].toLowerCase()];
-  if (!month) return '';
-  const day = named[2].padStart(2, '0');
-  if (Number(day) < 1 || Number(day) > 31) return '';
-  return `${named[3]}-${month}-${day}`;
+  const raw = String(value || '').trim().split(/[\sT]/)[0].replace(/[.,;]+$/, '');
+  if (!raw) return '';
+  const named = raw.match(/^([a-z]{3})\/(\d{1,2})\/(\d{2}|\d{4})$/i);
+  if (named) {
+    const month = SALE_MONTHS[named[1].toLowerCase()];
+    if (!month) return '';
+    let year = Number(named[3]);
+    if (year < 100) year += 2000;
+    return saleIsoDate(year, Number(month), named[2]);
+  }
+  let match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (match) return saleIsoDate(match[1], match[2], match[3]);
+  match = raw.match(/^(\d{4})[/.](\d{1,2})[/.](\d{1,2})$/);
+  if (match) return saleIsoDate(match[1], match[2], match[3]);
+  match = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})$/);
+  if (!match) return '';
+  let year = Number(match[3]);
+  if (year < 100) year += 2000;
+  return saleIsoDate(year, match[2], match[1]);
 }
 
 function parseSaleScriptName(name) {
   const raw = String(name || '');
   let parts = raw.split('-|-');
-  if (parts.length < 9) parts = raw.split('|--|');
-  if (parts.length < 9) return null;
+  if (parts.length < 4) parts = raw.split('|--|');
+  if (parts.length < 4) return null;
   const date = normalizeSaleScriptDate(parts[0]);
   const time = parts[1];
-  const code = parts[2];
-  const priceRaw = String(parts[3] || '').trim().replace(',', '.');
+  const code = String(parts[2] || '').trim();
+  const priceRaw = String(parts[3] || '').trim().replace(/\s/g, '').replace(',', '.');
   const address = parts[4];
   const mac = parts[5];
   const validity = parts[6];
   const uptimeHint = parts[7];
-  const comment = parts.slice(8).join('-|-');
-  if (!date || !code) return null;
+  const comment = parts.length > 8 ? parts.slice(8).join('-|-') : '';
+  if (!date) return null;
   const price = priceRaw === '' ? null : Number(priceRaw);
   return {
     date,
@@ -327,6 +348,10 @@ function scriptNameBounds(from, to) {
       nextYear += 1;
     }
     bounds.push({ gt, lt: `${nextYear}-${String(nextMonth).padStart(2, '0')}-` });
+    bounds.push({
+      gt: `${SALE_MONTH_NAMES[month - 1]}/01/${year}`,
+      lt: `${SALE_MONTH_NAMES[nextMonth - 1]}/01/${nextYear}`,
+    });
     month += 1;
     if (month > 12) {
       month = 1;
