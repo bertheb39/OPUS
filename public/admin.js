@@ -1285,6 +1285,7 @@ async function loadRecettes(options = {}) {
   params.set('routerId', String(state.salesRouterId || 0));
   params.set('resellerId', String(state.salesResellerId || 0));
   params.set('sync', sync ? '1' : '0');
+  if (sync) params.set('force', '1');
   const data = await api(`/api/admin/recettes?${params.toString()}`);
   state.recettes = data;
   if (data?.period) {
@@ -1311,7 +1312,7 @@ function refreshMoneyView() {
       setMoneyProgress(55, 'Lecture du routeur');
       startMoneyCreep(token, 55, 92);
       if (tab === 'recettes') return loadRecettes({ sync: true });
-      return api(`/api/admin/sales?${salesQuery()}&sync=1`).then((sales) => {
+      return api(`/api/admin/sales?${salesQuery()}&sync=1&force=1`).then((sales) => {
         if (token !== moneySyncToken || state.tab !== 'sales') return;
         state.sales = sales;
         state.salesFrom = sales.period.from;

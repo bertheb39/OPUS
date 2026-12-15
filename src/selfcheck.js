@@ -297,6 +297,10 @@ assert.equal(local.parseSaleScriptName('dec/14/2026-|-09:41:03-|-864-|-100-|-1.2
 assert.equal(local.scriptSalePrice({ price: null }, { price: 500 }), 500);
 assert.equal(local.scriptSalePrice({ price: 0 }, { price: 500 }), 500);
 assert.equal(local.scriptSalePrice({ price: 1000 }, { price: 500 }), 1000);
+assert.equal(local.dedupeSaleRows([
+  { router_id: 1, code: 'abc', script_key: 'script-a', connected_at: '2026-12-14 10:00:00', sale_date: '2026-12-14' },
+  { router_id: 1, code: 'abc', script_key: 'script-b', connected_at: '2026-12-14 10:00:00', sale_date: '2026-12-14' },
+]).length, 2);
 assert.deepEqual(j(local.scriptNameBounds('2026-12-14', '2026-12-14')), [
   { gt: '2026-12-', lt: '2027-01-' },
   { gt: 'dec/01/2026', lt: 'jan/01/2027' },

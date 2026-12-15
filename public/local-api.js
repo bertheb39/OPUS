@@ -2261,19 +2261,38 @@ async function listSaleScripts(router, options = {}) {
     (results || []).forEach((result) => {
       (result?.rows || []).forEach((row) => rows.push(row));
     });
-    // Complément : scripts du mois dont l'owner n'est pas MMYYYY.
-    // Si le routeur refuse l'opérateur, la lecture par owner reste valable
-    // mais elle n'est pas complète — on n'efface alors aucune vente.
+    // Chaque lecture est isolée : un refus du routeur ne jette pas les
+    // scripts déjà reçus. hmp/mikhmon rattrape un owner qui n'est pas le mois.
+    // Si une de ces lectures échoue, on lit tous les noms : le rapport ne
+    // doit pas rester en dessous de ce qui est réellement sur le routeur.
     let complete = true;
-    if (bounds.length) {
+    let extrasOk = true;
+    const extraQueries = [
+      ...bounds.map((item) => [`?>name=${item.gt}`, `?<name=${item.lt}`]),
+      ['?comment=hmp'],
+      ['?comment=mikhmon'],
+    ];
+    for (const words of extraQueries) {
       try {
-        const extra = await routerRun(router, bounds.map((item) => ([
+        const extra = await routerRun(router, [[
           '/system/script/print',
-          `?>name=${item.gt}`,
-          `?<name=${item.lt}`,
+          ...words,
           '=.proplist=.id,name,owner,comment',
-        ])), 45000);
+        ]], 45000);
         (extra || []).forEach((result) => {
+          (result?.rows || []).forEach((row) => rows.push(row));
+        });
+      } catch {
+        extrasOk = false;
+      }
+    }
+    if (!extrasOk && owners.length) {
+      try {
+        const all = await routerRun(router, [[
+          '/system/script/print',
+          '=.proplist=.id,name,owner,comment',
+        ]], 60000);
+        (all || []).forEach((result) => {
           (result?.rows || []).forEach((row) => rows.push(row));
         });
       } catch {
@@ -3741,7 +3760,7 @@ function dedupeSaleRows(rows) {
   const seen = new Set();
   const out = [];
   for (const sale of rows) {
-    const key = `${Number(sale.router_id)}:${String(sale.code || '').trim().toLowerCase()}:${sale.connected_at || sale.sale_date || ''}`;
+    const key = saleIdentityKey(sale);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(sale);
