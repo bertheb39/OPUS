@@ -815,6 +815,9 @@ async function idleLogout() {
 async function boot() {
   watchIdle(idleLogout);
   if (await enforceAppUpdate()) return;
+  try {
+    await api('/api/status');
+  } catch { /* la restauration a déjà eu sa chance */ }
   if (typeof hydrateWorkspaceLicense === 'function') {
     hydrateWorkspaceLicense().then(() => {
       if (state.authed) render();

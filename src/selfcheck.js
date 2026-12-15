@@ -349,6 +349,41 @@ assert.equal(local.resellerRouterUserName({ id: 3, hmp_name: '' }), 'vendeur-ven
 assert.ok(local.resellerRouterUserName({ id: 1, hmp_name: 'x'.repeat(80) }).length <= 32);
 assert.match(local.generateRouterPassword(), /^[A-Za-z0-9]{16}$/);
 assert.notEqual(local.generateRouterPassword(), local.generateRouterPassword());
+assert.deepEqual(j(local.inviteRouterLogin(
+  { username: 'api', password: 'partage' },
+  { router_user: 'vendeur-ali-3', router_pass: 'secret' },
+  null,
+)), { username: 'vendeur-ali-3', password: 'secret', shared: false });
+assert.deepEqual(j(local.inviteRouterLogin(
+  { username: 'api', password: 'partage' },
+  { router_user: 'vendeur-ali-3', router_pass: '' },
+  { username: 'vendeur-ali-3', kept: true },
+)), { blocked: true });
+assert.equal(local.inviteRouterLogin(
+  { username: 'api', password: 'partage' },
+  { router_user: '', router_pass: '' },
+  null,
+).shared, true);
+assert.equal(local.mergeRestoredRouter(
+  { id: 1, username: '', password: '' },
+  { id: 1, username: 'vendeur-ali-3', password: 'secret' },
+).password, 'secret');
+assert.equal(local.mergeRestoredRouter(
+  { id: 1, username: 'vendeur-ali-3', password: 'secret' },
+  { id: 1, username: 'api', password: 'partage' },
+).password, 'secret');
+assert.deepEqual(j(local.vaultSessionToRestore(
+  null,
+  { type: 'reseller', id: 4 },
+  [],
+  [{ id: 4, active: 1 }],
+)), { type: 'reseller', id: 4 });
+assert.equal(local.vaultSessionToRestore(
+  { type: 'reseller', id: 4 },
+  { type: 'admin', id: 1 },
+  [{ id: 1 }],
+  [{ id: 4, active: 1 }],
+), null);
 assert.deepEqual(j(local.resellerRouterPasswordPlan(true, 'secret')), { action: 'reuse', password: 'secret' });
 assert.deepEqual(j(local.resellerRouterPasswordPlan(true, '')), { action: 'keep', password: '' });
 assert.deepEqual(j(local.resellerRouterPasswordPlan(false, '')), { action: 'create', password: '' });

@@ -2626,6 +2626,9 @@ function paintQuotaChoice(overlay, rights) {
 async function boot() {
   watchIdle(idleLogout);
   if (await enforceAppUpdate()) return;
+  try {
+    await api('/api/status');
+  } catch { /* la restauration a déjà eu sa chance */ }
   if (typeof enforceLicense === 'function' && await enforceLicense()) return;
   try {
     const status = await api('/api/status');

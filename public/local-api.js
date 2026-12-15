@@ -21,6 +21,7 @@ function readSession() {
 function writeSession(session) {
   if (!session) localStorage.removeItem(sessionKey);
   else localStorage.setItem(sessionKey, JSON.stringify(session));
+  if (typeof scheduleDeviceVault === 'function') scheduleDeviceVault();
 }
 
 function requireSession(type) {
@@ -1158,6 +1159,7 @@ async function buildDeviceVault() {
     workspaceLicense: readStoredJson('opus.workspaceLicense'),
     deviceId: '',
     workspaceId: '',
+    session: readSession(),
     routerOwners: collectRouterOwners(),
   };
   try {
@@ -1224,6 +1226,73 @@ async function persistDeviceVault() {
   await plugin.vaultWrite({ text: JSON.stringify(vault) });
 }
 
+function mergeRestoredRouter(local, saved) {
+  if (!saved || !saved.password) return local || null;
+  if (!local) return { ...saved };
+  if (local.password && local.username) return local;
+  return {
+    ...local,
+    username: local.username || saved.username || '',
+    password: local.password || saved.password,
+  };
+}
+
+function mergeRestoredResellerPass(local, saved) {
+  if (!local || !saved || !saved.router_pass || local.router_pass) return local;
+  return {
+    ...local,
+    router_pass: saved.router_pass,
+    router_user: local.router_user || saved.router_user || '',
+  };
+}
+
+function vaultSessionToRestore(current, session, admins, resellers) {
+  if (current && current.type && current.id) return null;
+  if (!session || (session.type !== 'admin' && session.type !== 'reseller') || !session.id) return null;
+  const id = Number(session.id);
+  if (session.type === 'admin' && (admins || []).some((item) => Number(item.id) === id)) {
+    return { type: 'admin', id };
+  }
+  if (session.type === 'reseller' && (resellers || []).some((item) => Number(item.id) === id && item.active !== 0)) {
+    return { type: 'reseller', id };
+  }
+  return null;
+}
+
+async function repairAccessFromVault(vault) {
+  if (!vault || vault.opusVault !== 1) return false;
+  let changed = false;
+  const routers = await getAll('routers');
+  for (const saved of Array.isArray(vault.routers) ? vault.routers : []) {
+    const local = routers.find((item) => Number(item.id) === Number(saved && saved.id));
+    const merged = mergeRestoredRouter(local, saved);
+    if (!merged || merged === local) continue;
+    await putOne('routers', merged);
+    changed = true;
+  }
+  const resellers = await getAll('resellers');
+  for (const saved of Array.isArray(vault.resellers) ? vault.resellers : []) {
+    const local = resellers.find((item) => Number(item.id) === Number(saved && saved.id));
+    const merged = mergeRestoredResellerPass(local, saved);
+    if (!merged || merged === local) continue;
+    await putOne('resellers', merged);
+    changed = true;
+  }
+  return changed;
+}
+
+async function restoreVaultSession(vault) {
+  const [admins, resellers] = await Promise.all([getAll('admins'), getAll('resellers')]);
+  const next = vaultSessionToRestore(readSession(), vault && vault.session, admins, resellers);
+  if (!next) return false;
+  writeSession(next);
+  try { localStorage.setItem('opus.activity', String(Date.now())); } catch { /* horodatage indisponible */ }
+  if (next.type === 'admin') {
+    try { sessionStorage.setItem('opus.owner', '1'); } catch { /* session web indisponible */ }
+  }
+  return true;
+}
+
 async function ensureDeviceVault() {
   if (deviceVaultReady) return deviceVaultReadyResult;
   if (ensureDeviceVault.promise) return ensureDeviceVault.promise;
@@ -1238,7 +1307,10 @@ async function ensureDeviceVault() {
       applySnapshotLicense(vault);
       applyRouterOwners(vault.routerOwners);
     }
-    if (admins.length || resellers.length || restored) scheduleDeviceVault();
+    if (await repairAccessFromVault(vault)) restored = true;
+    if (await restoreVaultSession(vault)) restored = true;
+    const [adminsAfter, resellersAfter] = await Promise.all([getAll('admins'), getAll('resellers')]);
+    if (adminsAfter.length || resellersAfter.length || restored) scheduleDeviceVault();
     deviceVaultReady = true;
     deviceVaultReadyResult = { restored };
     return deviceVaultReadyResult;
@@ -1389,7 +1461,11 @@ async function buildResellerInvite(resellerId, ownerOverride) {
       throw new Error('Identifiants proprio refusés par le routeur (ou routeur injoignable).');
     }
   }
-  if (vendeurCreds
+  const login = inviteRouterLogin(router, reseller, vendeurCreds);
+  if (login.blocked) {
+    throw new Error('Le compte MikroTik de ce revendeur existe déjà. Son mot de passe n’est plus sur ce téléphone : il n’a pas été changé, pour ne pas couper les téléphones déjà invités. Ces téléphones gardent l’accès après la mise à jour.');
+  }
+  if (vendeurCreds && vendeurCreds.username && vendeurCreds.password
     && (reseller.router_user !== vendeurCreds.username
       || reseller.router_pass !== vendeurCreds.password)) {
     reseller.router_user = vendeurCreds.username;
@@ -1461,8 +1537,8 @@ async function buildResellerInvite(resellerId, ownerOverride) {
       admin_host: router.admin_host || '',
       host: router.host || '',
       port: Number(router.port) || 8728,
-      username: vendeurCreds ? vendeurCreds.username : (router.username || ''),
-      password: vendeurCreds ? vendeurCreds.password : (router.password || ''),
+      username: login.username,
+      password: login.password,
     },
     profiles,
     stock,
@@ -1504,8 +1580,8 @@ async function buildResellerInvite(resellerId, ownerOverride) {
     name: reseller.hmp_name,
     guideText,
     shareText: guideText,
-    sharedCreds: !vendeurCreds,
-    needOwner: !vendeurCreds,
+    sharedCreds: login.shared,
+    needOwner: login.shared,
     meta: {
       profiles: profiles.length,
       stockRows: stock.length,
@@ -1531,12 +1607,14 @@ async function importResellerInvite(token) {
   }
   const routerId = Number(pack.router.id);
   const resellerId = Number(pack.reseller.id);
-  await putOne('routers', {
+  const previousRouter = await getOne('routers', routerId);
+  const incomingRouter = {
     ...pack.router,
     id: routerId,
     admin_host: pack.router.admin_host || '',
     port: Number(pack.router.port) || 8728,
-  });
+  };
+  await putOne('routers', mergeRestoredRouter(incomingRouter, previousRouter) || incomingRouter);
   const oldProfiles = (await getAll('profiles')).filter((item) => Number(item.router_id) === routerId);
   for (const profile of oldProfiles) await deleteOne('profiles', profile.id);
   for (const profile of pack.profiles || []) {
@@ -2130,6 +2208,29 @@ function resellerRouterPasswordPlan(exists, storedPass) {
   return { action: 'create', password: '' };
 }
 
+// Le compte dédié déjà en place n'est jamais remplacé par le compte partagé.
+// Sans son mot de passe, on n'émet pas d'invitation : elle écraserait l'accès
+// des téléphones qui l'ont encore.
+function inviteRouterLogin(router, reseller, creds) {
+  if (creds && creds.kept) return { blocked: true };
+  if (creds && creds.username && creds.password) {
+    return { username: creds.username, password: creds.password, shared: false };
+  }
+  if (reseller && reseller.router_user && reseller.router_pass) {
+    return {
+      username: reseller.router_user,
+      password: reseller.router_pass,
+      shared: false,
+    };
+  }
+  if (reseller && reseller.router_user) return { blocked: true };
+  return {
+    username: (router && router.username) || '',
+    password: (router && router.password) || '',
+    shared: true,
+  };
+}
+
 // Crée le compte vendeur-* si absent ; s'il existe, réutilise les identifiants
 // déjà émis (ré-envoyer une invitation ne casse pas l'installation du vendeur).
 // Jamais de nouveau mot de passe sur un compte déjà en place : ça coupait
@@ -2155,7 +2256,7 @@ async function ensureResellerRouterUser(router, reseller, owner) {
   if (plan.action === 'keep') {
     if (commands.length) await routerRun(management, commands, 20000);
     writeRouterOwner(router.id, owner.username, owner.password);
-    return null;
+    return { username: name, kept: true };
   }
   let password = plan.password;
   if (plan.action === 'create') {
@@ -3949,6 +4050,10 @@ async function handle(method, url, body) {
   const parsed = new URL(url, 'http://app.local');
   const path = parsed.pathname;
   const query = parsed.searchParams;
+
+  // Avant la licence et avant l'écran revendeur : une mise à jour qui a vidé
+  // le WebView retrouve le compte et le mot de passe MikroTik.
+  await ensureDeviceVault();
 
   if (method === 'GET' && path === '/api/status') {
     const vault = await ensureDeviceVault();
