@@ -308,6 +308,25 @@ assert.equal(local.resellerRouterUserName({ id: 3, hmp_name: '' }), 'vendeur-ven
 assert.ok(local.resellerRouterUserName({ id: 1, hmp_name: 'x'.repeat(80) }).length <= 32);
 assert.match(local.generateRouterPassword(), /^[A-Za-z0-9]{16}$/);
 assert.notEqual(local.generateRouterPassword(), local.generateRouterPassword());
+assert.deepEqual(j(local.resellerRouterPasswordPlan(true, 'secret')), { action: 'reuse', password: 'secret' });
+assert.deepEqual(j(local.resellerRouterPasswordPlan(true, '')), { action: 'keep', password: '' });
+assert.deepEqual(j(local.resellerRouterPasswordPlan(false, '')), { action: 'create', password: '' });
+assert.deepEqual(j(local.resellerRouterPasswordPlan(false, 'secret')), { action: 'create', password: '' });
+assert.equal(local.deviceVaultShouldRestore(0, 0, { opusVault: 1, resellers: [{ id: 1 }] }), true);
+assert.equal(local.deviceVaultShouldRestore(1, 0, { opusVault: 1, admins: [{ id: 1 }] }), false);
+assert.equal(local.deviceVaultShouldRestore(0, 0, { opusVault: 1, admins: [], resellers: [] }), false);
+assert.equal(local.deviceVaultShouldRestore(0, 0, null), false);
+const scriptA = '2026-12-14-|-08:00:00-|-abc234-|-100-|-1.1.1.1-|-aa-|-24h-|-3H-|-vc';
+const scriptB = '2026-12-14-|-18:00:00-|-abc234-|-100-|-1.1.1.1-|-aa-|-24h-|-3H-|-vc';
+assert.notEqual(
+  local.saleIdentityKey({ router_id: 1, code: 'abc234', script_key: scriptA, sale_date: '2026-12-14' }),
+  local.saleIdentityKey({ router_id: 1, code: 'abc234', script_key: scriptB, sale_date: '2026-12-14' }),
+);
+assert.equal(
+  local.saleIdentityKey({ router_id: 1, code: 'abc234', script_key: scriptA, sale_date: '2026-12-14' }),
+  local.saleIdentityKey({ router_id: 1, code: 'ABC234', script_key: scriptA, sale_date: '2026-12-14' }),
+);
+assert.equal(await local.reconcileMissingScriptSales(1, [], '2026-12-01', '2026-12-14', []), 0);
 
 // Attribution des ventes : en cas d'ambiguïté le revendeur le plus spécifique
 // gagne — jamais un choix arbitraire.

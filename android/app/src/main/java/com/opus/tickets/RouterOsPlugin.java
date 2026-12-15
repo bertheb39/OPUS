@@ -22,7 +22,9 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -528,6 +530,56 @@ public class RouterOsPlugin extends Plugin {
             call.resolve();
         } catch (Exception error) {
             call.reject("Impossible d'enregistrer la copie.");
+        }
+    }
+
+    // Copie hors WebView : survit à une mise à jour qui vide IndexedDB / localStorage.
+    private File vaultFile() {
+        return new File(getContext().getFilesDir(), "opus-vault.json");
+    }
+
+    @PluginMethod
+    public void vaultWrite(PluginCall call) {
+        String text = call.getString("text", "");
+        if (text == null) text = "";
+        if (getContext() == null) {
+            call.reject("Impossible d'enregistrer la copie locale.");
+            return;
+        }
+        try {
+            File file = vaultFile();
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Impossible d'enregistrer la copie locale.");
+        }
+    }
+
+    @PluginMethod
+    public void vaultRead(PluginCall call) {
+        if (getContext() == null) {
+            call.reject("Impossible de lire la copie locale.");
+            return;
+        }
+        File file = vaultFile();
+        if (!file.isFile()) {
+            JSObject empty = new JSObject();
+            empty.put("text", "");
+            call.resolve(empty);
+            return;
+        }
+        try (FileInputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int read;
+            while ((read = in.read(chunk)) != -1) buffer.write(chunk, 0, read);
+            JSObject result = new JSObject();
+            result.put("text", buffer.toString(StandardCharsets.UTF_8.name()));
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Impossible de lire la copie locale.");
         }
     }
 }
