@@ -896,27 +896,9 @@ function renderActifs() {
   `;
 }
 
-const moneyRingLength = 2 * Math.PI * 46;
-
 function moneyLoadHtml(fallback) {
   if (!state.moneySyncing) return '';
-  const pct = Math.max(0, Math.min(100, Math.round(Number(state.moneyProgress?.pct) || 0)));
-  const label = state.moneyProgress?.label || fallback || 'Préparation';
-  const offset = (moneyRingLength * (1 - pct / 100)).toFixed(1);
-  return `
-    <div class="money-load" role="status" aria-live="polite">
-      <div class="money-load-card">
-        <div class="money-ring-wrap">
-          <svg class="money-ring" viewBox="0 0 120 120" aria-hidden="true">
-            <circle class="money-ring-track" cx="60" cy="60" r="46"></circle>
-            <circle class="money-ring-value" cx="60" cy="60" r="46" transform="rotate(-90 60 60)" stroke-dasharray="${moneyRingLength.toFixed(1)}" stroke-dashoffset="${offset}"></circle>
-          </svg>
-          <strong data-money-pct>${pct} %</strong>
-        </div>
-        <p data-money-level>${esc(label)}</p>
-      </div>
-    </div>
-  `;
+  return moneyLoadMarkup(state.moneyProgress, fallback);
 }
 
 function setMoneyProgress(pct, label) {
@@ -925,34 +907,16 @@ function setMoneyProgress(pct, label) {
     label,
   };
   state.moneyProgress = next;
-  const root = document.querySelector('.money-load');
-  if (!root) return;
-  const num = root.querySelector('[data-money-pct]');
-  const name = root.querySelector('[data-money-level]');
-  const ring = root.querySelector('.money-ring-value');
-  if (num) num.textContent = `${next.pct} %`;
-  if (name) name.textContent = label;
-  if (ring) ring.style.strokeDashoffset = (moneyRingLength * (1 - next.pct / 100)).toFixed(1);
-}
-
-let moneyCreepTimer = 0;
-
-function stopMoneyCreep() {
-  clearInterval(moneyCreepTimer);
-  moneyCreepTimer = 0;
+  paintMoneyLoad(next.pct, label);
 }
 
 function startMoneyCreep(token, from, to) {
-  stopMoneyCreep();
-  let pct = from;
-  moneyCreepTimer = setInterval(() => {
-    if (token !== moneySyncToken || pct >= to) {
-      if (token !== moneySyncToken) stopMoneyCreep();
-      return;
-    }
-    pct += 1;
-    setMoneyProgress(pct, state.moneyProgress?.label || 'Lecture du routeur');
-  }, 320);
+  runMoneyCreep(
+    () => token === moneySyncToken,
+    from,
+    to,
+    (pct) => setMoneyProgress(pct, state.moneyProgress?.label || 'Lecture du routeur'),
+  );
 }
 
 function pctLabel(part, total) {

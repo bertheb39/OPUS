@@ -978,4 +978,57 @@ document.addEventListener('click', (event) => {
   openAboutSheet();
 });
 
+const moneyRingLength = 2 * Math.PI * 46;
+let moneyCreepTimer = 0;
+
+function moneyLoadMarkup(progress, fallback) {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(progress?.pct) || 0)));
+  const label = progress?.label || fallback || 'Préparation';
+  const offset = (moneyRingLength * (1 - pct / 100)).toFixed(1);
+  return `
+    <div class="money-load" role="status" aria-live="polite">
+      <div class="money-load-card">
+        <div class="money-ring-wrap">
+          <svg class="money-ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="money-ring-track" cx="60" cy="60" r="46"></circle>
+            <circle class="money-ring-value" cx="60" cy="60" r="46" transform="rotate(-90 60 60)" stroke-dasharray="${moneyRingLength.toFixed(1)}" stroke-dashoffset="${offset}"></circle>
+          </svg>
+          <strong data-money-pct>${pct} %</strong>
+        </div>
+        <p data-money-level>${esc(label)}</p>
+      </div>
+    </div>
+  `;
+}
+
+function paintMoneyLoad(pct, label) {
+  const root = document.querySelector('.money-load');
+  if (!root) return;
+  const next = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  const num = root.querySelector('[data-money-pct]');
+  const name = root.querySelector('[data-money-level]');
+  const ring = root.querySelector('.money-ring-value');
+  if (num) num.textContent = `${next} %`;
+  if (name && label) name.textContent = label;
+  if (ring) ring.style.strokeDashoffset = (moneyRingLength * (1 - next / 100)).toFixed(1);
+}
+
+function stopMoneyCreep() {
+  clearInterval(moneyCreepTimer);
+  moneyCreepTimer = 0;
+}
+
+function runMoneyCreep(isCurrent, from, to, onTick) {
+  stopMoneyCreep();
+  let pct = from;
+  moneyCreepTimer = setInterval(() => {
+    if (!isCurrent() || pct >= to) {
+      if (!isCurrent()) stopMoneyCreep();
+      return;
+    }
+    pct += 1;
+    onTick(pct);
+  }, 320);
+}
+
 document.addEventListener('DOMContentLoaded', installAboutEntry);
