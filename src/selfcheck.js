@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { parseProfileScript, formatSaleComment, generateResellerCode, generateTicketCode, isLimitUptime, normalizeResellerName, validateResellerName, localDateISO, currentMonthKey, monthRange } from './hmp.js';
 import { encodeSentence, takeSentence } from './protocol.js';
 import { createHotspotUser, endpointFrom, fetchProfiles, runCommands } from './mikrotik.js';
+import { assertReleaseDownloadUrl } from './pc-server.mjs';
 
 // Version unique : APP_VERSION (web), package.json et build.gradle doivent rester
 // alignés — sinon le verrou de mise à jour bloque les appareils déjà à jour.
@@ -42,11 +43,21 @@ vm.createContext(commonCtx);
 vm.runInContext(commonJs, commonCtx);
 const sampleNotes = '## Correctif\n\n- Premier point\n  suite du point\n- **Deuxième**\n\n<script>alert(1)</script>';
 const notesHtml = commonCtx.releaseNotesHtml(sampleNotes);
+assert.match(notesHtml, /<section class="update-note">/);
 assert.match(notesHtml, /<h2>Correctif<\/h2>/);
-assert.match(notesHtml, /<li>Premier point suite du point<\/li>/);
+assert.match(notesHtml, /<li><span>Premier point suite du point<\/span><\/li>/);
 assert.match(notesHtml, /<strong>Deuxième<\/strong>/);
 assert.match(notesHtml, /&lt;script&gt;/);
 assert.match(commonCtx.releaseNotesHtml(''), /pas encore rédigées/);
+assert.equal(commonCtx.formatUpdateSize(1536 * 1024), '1,5 Mo');
+assert.equal(
+  assertReleaseDownloadUrl('https://github.com/bertheb39/OPUS/releases/download/v2.8.16/Tickets-2.8.16.apk'),
+  'https://github.com/bertheb39/OPUS/releases/download/v2.8.16/Tickets-2.8.16.apk',
+);
+assert.throws(
+  () => assertReleaseDownloadUrl('https://example.com/Tickets-2.8.16.apk'),
+  /invalide/,
+);
 
 const script = `:put (",remc,100,24h,100,,Disable,Disable,");
 :local mode "X";

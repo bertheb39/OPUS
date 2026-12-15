@@ -435,25 +435,145 @@ function releaseNoteLines(block) {
   return lines;
 }
 
+function releaseNoteBlockHtml(lines) {
+  if (!lines.length) return '';
+  const bullets = lines.every((line) => /^[-*]\s+/.test(line));
+  if (bullets) {
+    return `<ul>${lines.map((line) => `<li><span>${inlineReleaseNote(line.replace(/^[-*]\s+/, ''))}</span></li>`).join('')}</ul>`;
+  }
+  return `<p>${lines.map(inlineReleaseNote).join('<br>')}</p>`;
+}
+
 function releaseNotesHtml(body) {
   const text = String(body || '').replace(/\r\n/g, '\n').trim();
   if (!text) {
-    return '<p class="meta">Les corrections de cette version ne sont pas encore rédigées.</p>';
+    return '<p class="update-note-empty">Les corrections de cette version ne sont pas encore rédigées.</p>';
   }
-  return text.split(/\n{2,}/).map((block) => {
+  const cards = [];
+  let current = null;
+  const push = () => {
+    if (current) cards.push(current);
+  };
+  text.split(/\n{2,}/).forEach((block) => {
     const lines = releaseNoteLines(block);
-    if (!lines.length) return '';
+    if (!lines.length) return;
     const heading = lines[0].match(/^#{1,3}\s+(.*)$/);
-    const rest = heading ? lines.slice(1) : lines;
-    const bullets = rest.length > 0 && rest.every((line) => /^[-*]\s+/.test(line));
-    let html = heading ? `<h2>${inlineReleaseNote(heading[1])}</h2>` : '';
-    if (bullets) {
-      html += `<ul>${rest.map((line) => `<li>${inlineReleaseNote(line.replace(/^[-*]\s+/, ''))}</li>`).join('')}</ul>`;
-    } else if (rest.length) {
-      html += `<p>${rest.map(inlineReleaseNote).join('<br>')}</p>`;
+    if (heading && lines.length === 1) {
+      push();
+      current = { title: heading[1], blocks: [] };
+      return;
     }
-    return html;
+    if (heading) {
+      push();
+      current = { title: heading[1], blocks: [lines.slice(1)] };
+      return;
+    }
+    if (!current) current = { title: '', blocks: [] };
+    current.blocks.push(lines);
+  });
+  push();
+  return cards.map((card) => {
+    const title = card.title ? `<h2>${inlineReleaseNote(card.title)}</h2>` : '';
+    const bodyHtml = card.blocks.map(releaseNoteBlockHtml).join('');
+    return `<section class="update-note">${title}${bodyHtml}</section>`;
   }).join('');
+}
+
+function formatUpdateSize(bytes) {
+  const size = Math.max(0, Number(bytes) || 0);
+  if (size < 1024) return `${Math.round(size)} o`;
+  if (size < 1024 * 1024) return `${Math.round(size / 1024)} Ko`;
+  return `${(size / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
+}
+
+function paintUpdateProgress(overlay, received, total, status) {
+  const fill = overlay.querySelector('[data-update-fill]');
+  const label = overlay.querySelector('[data-update-label]');
+  const pctNode = overlay.querySelector('[data-update-pct]');
+  const track = overlay.querySelector('[data-update-track]');
+  const known = total > 0;
+  const pct = known ? Math.max(0, Math.min(100, Math.round((received / total) * 100))) : 0;
+  if (fill) {
+    fill.classList.toggle('is-unknown', !known);
+    fill.style.width = known ? `${pct}%` : '';
+  }
+  if (track) track.setAttribute('aria-valuenow', String(pct));
+  if (pctNode) pctNode.textContent = known ? `${pct} %` : '…';
+  if (!label) return;
+  if (status) label.textContent = status;
+  else if (known) label.textContent = `${formatUpdateSize(received)} sur ${formatUpdateSize(total)}`;
+  else label.textContent = formatUpdateSize(received);
+}
+
+function saveUpdateBlob(blob, fileName) {
+  const link = document.createElement('a');
+  const objectUrl = URL.createObjectURL(blob);
+  link.href = objectUrl;
+  link.download = fileName || 'Tickets-mise-a-jour';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+}
+
+async function streamUpdateDownload(url, onProgress) {
+  const response = await fetch(`/api/update-file?url=${encodeURIComponent(url)}`);
+  if (!response.ok || !response.body) {
+    let message = 'Téléchargement impossible.';
+    try {
+      const payload = await response.json();
+      if (payload && payload.error) message = payload.error;
+    } catch { /* le corps n'est pas du JSON */ }
+    throw new Error(message);
+  }
+  const total = Number(response.headers.get('content-length')) || 0;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let received = 0;
+  onProgress(0, total);
+  while (true) {
+    const step = await reader.read();
+    if (step.done) break;
+    chunks.push(step.value);
+    received += step.value.length;
+    onProgress(received, total);
+  }
+  return new Blob(chunks, { type: 'application/octet-stream' });
+}
+
+async function runAppUpdate(target, overlay) {
+  const button = overlay.querySelector('[data-update-download]');
+  const box = overlay.querySelector('[data-update-download-box]');
+  if (button) button.hidden = true;
+  if (box) box.hidden = false;
+  const paint = (received, total, status) => paintUpdateProgress(overlay, received, total, status);
+  paint(0, 0, 'Préparation…');
+  try {
+    const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.RouterOs;
+    if (plugin && typeof plugin.downloadUpdate === 'function' && isAndroidApp() && /\.apk$/i.test(target.fileName || target.downloadUrl || '')) {
+      const listener = await plugin.addListener('updateProgress', (event) => {
+        paint(Number(event && event.received) || 0, Number(event && event.total) || 0);
+      });
+      try {
+        await plugin.downloadUpdate({
+          url: target.downloadUrl,
+          fileName: target.fileName || '',
+        });
+      } finally {
+        listener.remove();
+      }
+      paint(1, 1, 'Confirmez l’installation, puis ouvrez la nouvelle version.');
+      return;
+    }
+    const blob = await streamUpdateDownload(target.downloadUrl, (received, total) => paint(received, total));
+    const fallbackName = `Tickets-${target.version || 'mise-a-jour'}${isAndroidApp() ? '.apk' : '.exe'}`;
+    saveUpdateBlob(blob, target.fileName || fallbackName);
+    paint(1, 1, 'Fichier enregistré. Ouvrez-le pour installer, puis relancez Tickets.');
+  } catch (error) {
+    if (button) button.hidden = false;
+    if (box) box.hidden = true;
+    showToast(error.message || 'Téléchargement impossible.', 'err');
+  }
 }
 
 function showMandatoryUpdate(target) {
@@ -473,22 +593,19 @@ function showMandatoryUpdate(target) {
       <p class="update-version">Version ${esc(target.version)}</p>
       <p class="meta">Version installée : ${esc(APP_VERSION)}</p>
       <div class="update-notes">${releaseNotesHtml(target.notes)}</div>
+      <div class="update-download" data-update-download-box hidden>
+        <strong data-update-pct>0 %</strong>
+        <div class="update-download-track" data-update-track role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="update-download-fill" data-update-fill></div>
+        </div>
+        <p data-update-label>Préparation…</p>
+      </div>
       <button type="button" class="btn-sell btn-block" data-update-download>Mettre à jour</button>
-      <p class="help" data-update-hint hidden>Téléchargement lancé. Installez le fichier puis rouvrez Tickets.</p>
     </section>
   `;
   const button = overlay.querySelector('[data-update-download]');
-  const hint = overlay.querySelector('[data-update-hint]');
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    try {
-      await openExternal(target.downloadUrl);
-      if (hint) hint.hidden = false;
-    } catch (error) {
-      showToast(error.message || 'Téléchargement impossible.', 'err');
-    } finally {
-      button.disabled = false;
-    }
+  button.addEventListener('click', () => {
+    runAppUpdate(target, overlay);
   });
 }
 

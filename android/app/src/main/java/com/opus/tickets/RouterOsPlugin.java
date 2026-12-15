@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -22,10 +23,14 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -580,6 +585,150 @@ public class RouterOsPlugin extends Plugin {
             call.resolve(result);
         } catch (Exception error) {
             call.reject("Impossible de lire la copie locale.");
+        }
+    }
+
+    @PluginMethod
+    public void downloadUpdate(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!isReleaseDownloadUrl(url, true)) {
+            call.reject("Adresse de mise à jour invalide.");
+            return;
+        }
+        if (getContext() == null) {
+            call.reject("Téléchargement impossible.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            && !getContext().getPackageManager().canRequestPackageInstalls()) {
+            Intent settings = new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + getContext().getPackageName())
+            );
+            if (getActivity() != null) getActivity().startActivity(settings);
+            call.reject("Autorisez Tickets à installer les mises à jour, puis touchez à nouveau Mettre à jour.");
+            return;
+        }
+        String fileName = apkFileName(url);
+        pool.execute(() -> {
+            File file = new File(getContext().getCacheDir(), fileName);
+            try {
+                downloadRelease(url, file);
+                mainHandler.post(() -> {
+                    try {
+                        installDownloadedApk(file);
+                        call.resolve();
+                    } catch (Exception error) {
+                        call.reject("Impossible d'ouvrir l'installation.");
+                    }
+                });
+            } catch (Exception error) {
+                if (file.exists()) file.delete();
+                String message = error.getMessage() == null
+                    ? "Téléchargement impossible."
+                    : error.getMessage();
+                mainHandler.post(() -> call.reject(message));
+            }
+        });
+    }
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private void emitUpdateProgress(long received, long total) {
+        JSObject event = new JSObject();
+        event.put("received", received);
+        event.put("total", total);
+        mainHandler.post(() -> notifyListeners("updateProgress", event));
+    }
+
+    private void downloadRelease(String startUrl, File destination) throws Exception {
+        String current = startUrl;
+        HttpURLConnection connection = null;
+        for (int hop = 0; hop < 5; hop += 1) {
+            if (!isReleaseDownloadUrl(current, hop == 0)) {
+                throw new Exception("Adresse de mise à jour invalide.");
+            }
+            connection = (HttpURLConnection) new URL(current).openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(30000);
+            connection.setRequestProperty("User-Agent", "Tickets");
+            connection.setRequestProperty("Accept", "application/octet-stream");
+            int status = connection.getResponseCode();
+            if (status >= 300 && status < 400) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                connection = null;
+                if (location == null || location.isEmpty()) throw new Exception("Téléchargement impossible.");
+                current = new URL(new URL(current), location).toString();
+                continue;
+            }
+            if (status != HttpURLConnection.HTTP_OK) {
+                connection.disconnect();
+                throw new Exception("Le fichier de mise à jour est indisponible.");
+            }
+            break;
+        }
+        if (connection == null) throw new Exception("Téléchargement impossible.");
+        long total = connection.getContentLengthLong();
+        if (total < 0) total = 0;
+        long received = 0;
+        long nextEmit = 0;
+        byte[] buffer = new byte[16384];
+        try (InputStream input = new BufferedInputStream(connection.getInputStream());
+             FileOutputStream output = new FileOutputStream(destination)) {
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+                received += read;
+                if (received >= nextEmit) {
+                    emitUpdateProgress(received, total);
+                    nextEmit = received + 65536;
+                }
+            }
+        } finally {
+            connection.disconnect();
+        }
+        emitUpdateProgress(received, total > 0 ? total : received);
+    }
+
+    private void installDownloadedApk(File file) {
+        Context context = getContext();
+        Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", file);
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (getActivity() != null) getActivity().startActivity(intent);
+        else context.startActivity(intent);
+    }
+
+    private static String apkFileName(String raw) {
+        try {
+            String path = new URL(raw).getPath();
+            String name = path.substring(path.lastIndexOf('/') + 1);
+            if (name.matches("Tickets-[A-Za-z0-9._-]+\\.apk")) return name;
+        } catch (Exception ignored) {
+            // Le nom retombe sur un fichier fixe.
+        }
+        return "Tickets-mise-a-jour.apk";
+    }
+
+    private static boolean isReleaseDownloadUrl(String raw, boolean entry) {
+        try {
+            URL url = new URL(raw);
+            if (!"https".equalsIgnoreCase(url.getProtocol())) return false;
+            String host = url.getHost() == null ? "" : url.getHost().toLowerCase();
+            if (entry) {
+                String path = url.getPath() == null ? "" : url.getPath();
+                return "github.com".equals(host)
+                    && path.matches("/bertheb39/OPUS/releases/download/v[0-9]+\\.[0-9]+(?:\\.[0-9]+)?/Tickets-[A-Za-z0-9._-]+\\.apk");
+            }
+            return "github.com".equals(host)
+                || "objects.githubusercontent.com".equals(host)
+                || "release-assets.githubusercontent.com".equals(host)
+                || "github-releases.githubusercontent.com".equals(host);
+        } catch (Exception error) {
+            return false;
         }
     }
 }
