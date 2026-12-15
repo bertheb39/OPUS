@@ -412,8 +412,48 @@ async function resolveLatestReleaseUpdate() {
     version,
     downloadUrl: asset.browser_download_url,
     fileName: asset.name || '',
+    notes: String(release.body || ''),
     repo: UPDATE_REPO,
   };
+}
+
+function inlineReleaseNote(value) {
+  return esc(value)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function releaseNoteLines(block) {
+  const lines = [];
+  String(block || '').split('\n').forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const fresh = /^[-*]\s+/.test(trimmed) || /^#{1,3}\s+/.test(trimmed);
+    if (fresh || !lines.length) lines.push(trimmed);
+    else lines[lines.length - 1] += ` ${trimmed}`;
+  });
+  return lines;
+}
+
+function releaseNotesHtml(body) {
+  const text = String(body || '').replace(/\r\n/g, '\n').trim();
+  if (!text) {
+    return '<p class="meta">Les corrections de cette version ne sont pas encore rédigées.</p>';
+  }
+  return text.split(/\n{2,}/).map((block) => {
+    const lines = releaseNoteLines(block);
+    if (!lines.length) return '';
+    const heading = lines[0].match(/^#{1,3}\s+(.*)$/);
+    const rest = heading ? lines.slice(1) : lines;
+    const bullets = rest.length > 0 && rest.every((line) => /^[-*]\s+/.test(line));
+    let html = heading ? `<h2>${inlineReleaseNote(heading[1])}</h2>` : '';
+    if (bullets) {
+      html += `<ul>${rest.map((line) => `<li>${inlineReleaseNote(line.replace(/^[-*]\s+/, ''))}</li>`).join('')}</ul>`;
+    } else if (rest.length) {
+      html += `<p>${rest.map(inlineReleaseNote).join('<br>')}</p>`;
+    }
+    return html;
+  }).join('');
 }
 
 function showMandatoryUpdate(target) {
@@ -429,10 +469,10 @@ function showMandatoryUpdate(target) {
   document.body.classList.add('update-locked');
   overlay.innerHTML = `
     <section class="update-gate-card">
-      <h1>Mise à jour obligatoire</h1>
-      <p>Une nouvelle mise à jour est disponible Ticket Version ${esc(target.version)}</p>
+      <h1>Mise à jour</h1>
+      <p class="update-version">Version ${esc(target.version)}</p>
       <p class="meta">Version installée : ${esc(APP_VERSION)}</p>
-      <p>Installez cette version pour continuer. L’application reste bloquée tant que la mise à jour n’est pas installée.</p>
+      <div class="update-notes">${releaseNotesHtml(target.notes)}</div>
       <button type="button" class="btn-sell btn-block" data-update-download>Mettre à jour</button>
       <p class="help" data-update-hint hidden>Téléchargement lancé. Installez le fichier puis rouvrez Tickets.</p>
     </section>

@@ -16,6 +16,38 @@ const gradleVersion = (gradle.match(/versionName\s+"([^"]+)"/) || [])[1];
 assert.equal(appVersion, pkgVersion, `APP_VERSION (${appVersion}) ≠ package.json (${pkgVersion})`);
 assert.equal(gradleVersion, pkgVersion, `versionName (${gradleVersion}) ≠ package.json (${pkgVersion})`);
 
+const commonEl = () => ({
+  classList: { contains: () => false, add() {}, remove() {}, toggle() {} },
+  addEventListener() {},
+  appendChild() {},
+  setAttribute() {},
+  remove() {},
+  style: {},
+  dataset: {},
+  hidden: false,
+});
+const commonCtx = {
+  console,
+  document: {
+    documentElement: commonEl(),
+    body: commonEl(),
+    addEventListener() {},
+    getElementById: () => null,
+    querySelector: () => null,
+    createElement: () => commonEl(),
+  },
+};
+commonCtx.window = commonCtx;
+vm.createContext(commonCtx);
+vm.runInContext(commonJs, commonCtx);
+const sampleNotes = '## Correctif\n\n- Premier point\n  suite du point\n- **Deuxième**\n\n<script>alert(1)</script>';
+const notesHtml = commonCtx.releaseNotesHtml(sampleNotes);
+assert.match(notesHtml, /<h2>Correctif<\/h2>/);
+assert.match(notesHtml, /<li>Premier point suite du point<\/li>/);
+assert.match(notesHtml, /<strong>Deuxième<\/strong>/);
+assert.match(notesHtml, /&lt;script&gt;/);
+assert.match(commonCtx.releaseNotesHtml(''), /pas encore rédigées/);
+
 const script = `:put (",remc,100,24h,100,,Disable,Disable,");
 :local mode "X";
 :local hmpv "v4-ros67";
