@@ -5,6 +5,31 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import { runCommands } from './mikrotik.js';
 
+const RELEASE_FILE_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+]);
+
+export function assertReleaseDownloadUrl(value) {
+  const url = new URL(String(value || ''));
+  const host = url.hostname.toLowerCase();
+  const pathOk = /^\/bertheb39\/OPUS\/releases\/download\/v\d+\.\d+(?:\.\d+)?\/Tickets-[A-Za-z0-9._-]+\.(apk|exe)$/i.test(url.pathname);
+  if (url.protocol !== 'https:' || host !== 'github.com' || !pathOk) {
+    throw new Error('Adresse de mise à jour invalide.');
+  }
+  return url.toString();
+}
+
+function releaseFileHostOk(value) {
+  try {
+    return RELEASE_FILE_HOSTS.has(new URL(value).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 function assertGoogleUrl(value) {
   const url = new URL(String(value || ''));
   if (!/(^|\.)googleapis\.com$/i.test(url.hostname)) {
@@ -89,7 +114,8 @@ export async function startPcServer(options = {}) {
         url.startsWith('/api/google/fetch')
         || url.startsWith('/api/web/gmail-bridge')
       );
-      if (gmailRoute) {
+      const updateRoute = request.method === 'GET' && url.startsWith('/api/update-file');
+      if (gmailRoute || updateRoute) {
         next();
         return;
       }
@@ -104,6 +130,50 @@ export async function startPcServer(options = {}) {
 
   app.get('/api/web/health', (_request, response) => {
     response.json({ ok: true, role: token ? 'web' : 'pc' });
+  });
+
+  app.get('/api/update-file', async (request, response) => {
+    let target = '';
+    try {
+      target = assertReleaseDownloadUrl(request.query.url);
+    } catch (error) {
+      response.status(400).json({ error: error.message || 'Adresse de mise à jour invalide.' });
+      return;
+    }
+    try {
+      const upstream = await fetch(target, {
+        redirect: 'follow',
+        headers: { 'User-Agent': 'Tickets', Accept: 'application/octet-stream' },
+      });
+      if (!releaseFileHostOk(upstream.url)) {
+        response.status(400).json({ error: 'Adresse de mise à jour invalide.' });
+        return;
+      }
+      if (!upstream.ok || !upstream.body) {
+        response.status(502).json({ error: 'Le fichier de mise à jour est indisponible.' });
+        return;
+      }
+      const length = upstream.headers.get('content-length');
+      if (length) response.setHeader('Content-Length', length);
+      const name = decodeURIComponent(new URL(target).pathname.split('/').pop() || 'Tickets-mise-a-jour');
+      response.setHeader('Content-Type', 'application/octet-stream');
+      response.setHeader('Content-Disposition', `attachment; filename="${name.replace(/"/g, '')}"`);
+      const reader = upstream.body.getReader();
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        if (!response.write(Buffer.from(step.value))) {
+          await new Promise((resolve) => response.once('drain', resolve));
+        }
+      }
+      response.end();
+    } catch (error) {
+      if (!response.headersSent) {
+        response.status(502).json({ error: error.message || 'Téléchargement impossible.' });
+      } else {
+        response.destroy();
+      }
+    }
   });
 
   app.post('/api/router', express.json({ limit: '1mb' }), async (request, response) => {

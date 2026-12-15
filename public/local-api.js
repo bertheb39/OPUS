@@ -21,6 +21,7 @@ function readSession() {
 function writeSession(session) {
   if (!session) localStorage.removeItem(sessionKey);
   else localStorage.setItem(sessionKey, JSON.stringify(session));
+  if (typeof scheduleDeviceVault === 'function') scheduleDeviceVault();
 }
 
 function requireSession(type) {
@@ -214,22 +215,61 @@ function stripAppCommentMark(comment) {
   return String(comment || '').trim().replace(/^AP>/i, '');
 }
 
+const SALE_MONTHS = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+};
+const SALE_MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+function saleIsoDate(year, month, day) {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!Number.isInteger(y) || m < 1 || m > 12 || d < 1 || d > 31) return '';
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return '';
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+// Mêmes dates que Hotspot Manager Pro : ISO, dec/14/2026, 14/12/2026, 14.12.2026.
+function normalizeSaleScriptDate(value) {
+  const raw = String(value || '').trim().split(/[\sT]/)[0].replace(/[.,;]+$/, '');
+  if (!raw) return '';
+  const named = raw.match(/^([a-z]{3})\/(\d{1,2})\/(\d{2}|\d{4})$/i);
+  if (named) {
+    const month = SALE_MONTHS[named[1].toLowerCase()];
+    if (!month) return '';
+    let year = Number(named[3]);
+    if (year < 100) year += 2000;
+    return saleIsoDate(year, Number(month), named[2]);
+  }
+  let match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (match) return saleIsoDate(match[1], match[2], match[3]);
+  match = raw.match(/^(\d{4})[/.](\d{1,2})[/.](\d{1,2})$/);
+  if (match) return saleIsoDate(match[1], match[2], match[3]);
+  match = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})$/);
+  if (!match) return '';
+  let year = Number(match[3]);
+  if (year < 100) year += 2000;
+  return saleIsoDate(year, match[2], match[1]);
+}
+
 function parseSaleScriptName(name) {
   const raw = String(name || '');
   let parts = raw.split('-|-');
-  if (parts.length < 9) parts = raw.split('|--|');
-  if (parts.length < 9) return null;
-  const date = parts[0];
+  if (parts.length < 4) parts = raw.split('|--|');
+  if (parts.length < 4) return null;
+  const date = normalizeSaleScriptDate(parts[0]);
   const time = parts[1];
-  const code = parts[2];
-  const priceRaw = parts[3];
+  const code = String(parts[2] || '').trim();
+  const priceRaw = String(parts[3] || '').trim().replace(/\s/g, '').replace(',', '.');
   const address = parts[4];
   const mac = parts[5];
   const validity = parts[6];
   const uptimeHint = parts[7];
-  const comment = parts.slice(8).join('-|-');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !code) return null;
-  const price = Number(priceRaw);
+  const comment = parts.length > 8 ? parts.slice(8).join('-|-') : '';
+  if (!date) return null;
+  const price = priceRaw === '' ? null : Number(priceRaw);
   return {
     date,
     time,
@@ -242,6 +282,15 @@ function parseSaleScriptName(name) {
     comment: comment || '',
     scriptName: raw,
   };
+}
+
+// Prix du script s'il est renseigné, sinon celui du forfait.
+function scriptSalePrice(entry, profile) {
+  const fromScript = Number(entry && entry.price);
+  if (Number.isFinite(fromScript) && fromScript > 0) return fromScript;
+  const fromProfile = Number(profile && profile.price);
+  if (Number.isFinite(fromProfile) && fromProfile > 0) return fromProfile;
+  return Number.isFinite(fromScript) ? fromScript : 0;
 }
 
 function scriptConnectedAt(entry) {
@@ -278,6 +327,39 @@ function scriptOwnersBetween(from, to) {
     }
   }
   return owners;
+}
+
+// Bornes de nom pour lire les scripts du mois même si l'owner n'est pas MMYYYY.
+// 2026-12-14-|-… est > « 2026-12- » et < « 2027-01- ».
+function scriptNameBounds(from, to) {
+  const start = String(from || '').slice(0, 7);
+  const end = String(to || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(start) || !/^\d{4}-\d{2}$/.test(end)) return [];
+  let year = Number(start.slice(0, 4));
+  let month = Number(start.slice(5, 7));
+  const endYear = Number(end.slice(0, 4));
+  const endMonth = Number(end.slice(5, 7));
+  const bounds = [];
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    const gt = `${year}-${String(month).padStart(2, '0')}-`;
+    let nextYear = year;
+    let nextMonth = month + 1;
+    if (nextMonth > 12) {
+      nextMonth = 1;
+      nextYear += 1;
+    }
+    bounds.push({ gt, lt: `${nextYear}-${String(nextMonth).padStart(2, '0')}-` });
+    bounds.push({
+      gt: `${SALE_MONTH_NAMES[month - 1]}/01/${year}`,
+      lt: `${SALE_MONTH_NAMES[nextMonth - 1]}/01/${nextYear}`,
+    });
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  return bounds;
 }
 
 function parseSaleKeywords(value) {
@@ -658,10 +740,13 @@ const assignedSyncCache = new Map();
 const ASSIGNED_SYNC_TTL_MS = 120000;
 let salesPurgeClean = false;
 
-function scriptListCacheKey(router, owners) {
+function scriptListCacheKey(router, owners, bounds) {
   const host = cleanHost(router && router.host);
   const ownerKey = Array.isArray(owners) && owners.length ? owners.join(',') : '*';
-  return `${Number(router && router.id) || 0}|${host}|${ownerKey}`;
+  const boundKey = Array.isArray(bounds) && bounds.length
+    ? bounds.map((item) => `${item.gt}..${item.lt}`).join(',')
+    : '';
+  return `${Number(router && router.id) || 0}|${host}|${ownerKey}|${boundKey}`;
 }
 
 function scriptCacheStorageKey(cacheKey) {
@@ -677,6 +762,7 @@ function readPersistedScriptList(cacheKey) {
       sessionStorage.removeItem(scriptCacheStorageKey(cacheKey));
       return null;
     }
+    parsed.entries.complete = parsed.complete !== false;
     scriptListCache.set(cacheKey, { entries: parsed.entries, expires: Number(parsed.expires) });
     return parsed.entries;
   } catch {
@@ -688,7 +774,11 @@ function writePersistedScriptList(cacheKey, entries) {
   const expires = Date.now() + SCRIPT_LIST_TTL_MS;
   scriptListCache.set(cacheKey, { entries, expires });
   try {
-    sessionStorage.setItem(scriptCacheStorageKey(cacheKey), JSON.stringify({ entries, expires }));
+    sessionStorage.setItem(scriptCacheStorageKey(cacheKey), JSON.stringify({
+      entries,
+      expires,
+      complete: entries.complete !== false,
+    }));
   } catch {
     // Quota du navigateur : le cache mémoire suffit pour cette page.
   }
@@ -1004,6 +1094,233 @@ async function importSnapshot(snapshot) {
   if (['XOF', 'CDF', 'EUR', 'USD'].includes(currency)) localStorage.setItem('opus.currency', currency);
   applySnapshotLicense(snapshot);
   writeSession({ type: 'admin', id: snapshot.admins[0].id });
+  scheduleDeviceVault();
+}
+
+// Copie Android hors WebView (fichier privé de l'app). Une mise à jour qui
+// vide IndexedDB ou localStorage retrouve le compte, le routeur et l'appareil
+// licence sans nouvelle invitation. Les ventes ne sont pas copiées : elles
+// se relisent depuis les scripts du routeur.
+function deviceVaultShouldRestore(adminCount, resellerCount, vault) {
+  if (adminCount || resellerCount) return false;
+  if (!vault || vault.opusVault !== 1) return false;
+  const admins = Array.isArray(vault.admins) ? vault.admins.length : 0;
+  const resellers = Array.isArray(vault.resellers) ? vault.resellers.length : 0;
+  return admins + resellers > 0;
+}
+
+function deviceVaultShouldRestoreIdentity(vault) {
+  if (!vault || vault.opusVault !== 1 || !vault.deviceId) return false;
+  try {
+    return !localStorage.getItem('opus.deviceId');
+  } catch {
+    return false;
+  }
+}
+
+function collectRouterOwners() {
+  const owners = {};
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('opus.router-owner.')) continue;
+      const data = JSON.parse(localStorage.getItem(key) || 'null');
+      if (data && data.username && data.password) owners[key] = data;
+    }
+  } catch {
+    // Pas de parcours possible : la copie gardera les autres champs.
+  }
+  return owners;
+}
+
+function applyRouterOwners(owners) {
+  if (!owners || typeof owners !== 'object') return;
+  Object.keys(owners).forEach((key) => {
+    const data = owners[key];
+    if (!key.startsWith('opus.router-owner.') || !data || !data.username || !data.password) return;
+    try {
+      localStorage.setItem(key, JSON.stringify({
+        username: data.username,
+        password: data.password,
+      }));
+    } catch {
+      // Stockage indisponible.
+    }
+  });
+}
+
+async function buildDeviceVault() {
+  const names = backupStores.filter((name) => name !== 'sales');
+  const vault = {
+    opusVault: 1,
+    savedAt: new Date().toISOString(),
+    currency: '',
+    license: readStoredJson('opus.license'),
+    workspaceLicense: readStoredJson('opus.workspaceLicense'),
+    deviceId: '',
+    workspaceId: '',
+    session: readSession(),
+    routerOwners: collectRouterOwners(),
+  };
+  try {
+    vault.currency = localStorage.getItem('opus.currency') || 'XOF';
+    vault.deviceId = localStorage.getItem('opus.deviceId') || '';
+    vault.workspaceId = localStorage.getItem('opus.workspaceId') || '';
+  } catch {
+    vault.currency = 'XOF';
+  }
+  for (const name of names) vault[name] = await getAll(name);
+  return vault;
+}
+
+async function readDeviceVault() {
+  const plugin = routerPlugin();
+  if (!plugin || typeof plugin.vaultRead !== 'function') return null;
+  try {
+    const result = await plugin.vaultRead();
+    const text = result && result.text;
+    if (!text) return null;
+    const vault = JSON.parse(text);
+    if (!vault || vault.opusVault !== 1) return null;
+    return vault;
+  } catch {
+    return null;
+  }
+}
+
+async function applyDeviceVault(vault) {
+  await replaceDatabase({
+    admins: Array.isArray(vault.admins) ? vault.admins : [],
+    routers: Array.isArray(vault.routers) ? vault.routers : [],
+    profiles: Array.isArray(vault.profiles) ? vault.profiles : [],
+    resellers: Array.isArray(vault.resellers) ? vault.resellers : [],
+    stock: Array.isArray(vault.stock) ? vault.stock : [],
+    sales: [],
+    assigned: Array.isArray(vault.assigned) ? vault.assigned : [],
+    app_marks: Array.isArray(vault.app_marks) ? vault.app_marks : [],
+    settings: Array.isArray(vault.settings) ? vault.settings : [],
+  });
+  const currency = String(vault.currency || '');
+  if (['XOF', 'CDF', 'EUR', 'USD'].includes(currency)) localStorage.setItem('opus.currency', currency);
+  applySnapshotLicense(vault);
+  applyRouterOwners(vault.routerOwners);
+}
+
+let deviceVaultTimer = 0;
+let deviceVaultReady = false;
+let deviceVaultReadyResult = { restored: false };
+function scheduleDeviceVault() {
+  if (deviceVaultTimer) clearTimeout(deviceVaultTimer);
+  deviceVaultTimer = setTimeout(() => {
+    deviceVaultTimer = 0;
+    persistDeviceVault().catch(() => {});
+  }, 1200);
+}
+
+async function persistDeviceVault() {
+  const plugin = routerPlugin();
+  if (!plugin || typeof plugin.vaultWrite !== 'function') return;
+  const [admins, resellers] = await Promise.all([getAll('admins'), getAll('resellers')]);
+  if (!admins.length && !resellers.length) return;
+  const vault = await buildDeviceVault();
+  await plugin.vaultWrite({ text: JSON.stringify(vault) });
+}
+
+function mergeRestoredRouter(local, saved) {
+  if (!saved || !saved.password) return local || null;
+  if (!local) return { ...saved };
+  if (local.password && local.username) return local;
+  return {
+    ...local,
+    username: local.username || saved.username || '',
+    password: local.password || saved.password,
+  };
+}
+
+function mergeRestoredResellerPass(local, saved) {
+  if (!local || !saved || !saved.router_pass || local.router_pass) return local;
+  return {
+    ...local,
+    router_pass: saved.router_pass,
+    router_user: local.router_user || saved.router_user || '',
+  };
+}
+
+function vaultSessionToRestore(current, session, admins, resellers) {
+  if (current && current.type && current.id) return null;
+  if (!session || (session.type !== 'admin' && session.type !== 'reseller') || !session.id) return null;
+  const id = Number(session.id);
+  if (session.type === 'admin' && (admins || []).some((item) => Number(item.id) === id)) {
+    return { type: 'admin', id };
+  }
+  if (session.type === 'reseller' && (resellers || []).some((item) => Number(item.id) === id && item.active !== 0)) {
+    return { type: 'reseller', id };
+  }
+  return null;
+}
+
+async function repairAccessFromVault(vault) {
+  if (!vault || vault.opusVault !== 1) return false;
+  let changed = false;
+  const routers = await getAll('routers');
+  for (const saved of Array.isArray(vault.routers) ? vault.routers : []) {
+    const local = routers.find((item) => Number(item.id) === Number(saved && saved.id));
+    const merged = mergeRestoredRouter(local, saved);
+    if (!merged || merged === local) continue;
+    await putOne('routers', merged);
+    changed = true;
+  }
+  const resellers = await getAll('resellers');
+  for (const saved of Array.isArray(vault.resellers) ? vault.resellers : []) {
+    const local = resellers.find((item) => Number(item.id) === Number(saved && saved.id));
+    const merged = mergeRestoredResellerPass(local, saved);
+    if (!merged || merged === local) continue;
+    await putOne('resellers', merged);
+    changed = true;
+  }
+  return changed;
+}
+
+async function restoreVaultSession(vault) {
+  const [admins, resellers] = await Promise.all([getAll('admins'), getAll('resellers')]);
+  const next = vaultSessionToRestore(readSession(), vault && vault.session, admins, resellers);
+  if (!next) return false;
+  writeSession(next);
+  try { localStorage.setItem('opus.activity', String(Date.now())); } catch { /* horodatage indisponible */ }
+  if (next.type === 'admin') {
+    try { sessionStorage.setItem('opus.owner', '1'); } catch { /* session web indisponible */ }
+  }
+  return true;
+}
+
+async function ensureDeviceVault() {
+  if (deviceVaultReady) return deviceVaultReadyResult;
+  if (ensureDeviceVault.promise) return ensureDeviceVault.promise;
+  ensureDeviceVault.promise = (async () => {
+    const vault = await readDeviceVault();
+    const [admins, resellers] = await Promise.all([getAll('admins'), getAll('resellers')]);
+    let restored = false;
+    if (deviceVaultShouldRestore(admins.length, resellers.length, vault)) {
+      await applyDeviceVault(vault);
+      restored = true;
+    } else if (deviceVaultShouldRestoreIdentity(vault)) {
+      applySnapshotLicense(vault);
+      applyRouterOwners(vault.routerOwners);
+    }
+    if (await repairAccessFromVault(vault)) restored = true;
+    if (await restoreVaultSession(vault)) restored = true;
+    const [adminsAfter, resellersAfter] = await Promise.all([getAll('admins'), getAll('resellers')]);
+    if (adminsAfter.length || resellersAfter.length || restored) scheduleDeviceVault();
+    deviceVaultReady = true;
+    deviceVaultReadyResult = { restored };
+    return deviceVaultReadyResult;
+  })();
+  try {
+    return await ensureDeviceVault.promise;
+  } catch (error) {
+    ensureDeviceVault.promise = null;
+    throw error;
+  }
 }
 
 function bytesToBase64Url(bytes) {
@@ -1144,7 +1461,11 @@ async function buildResellerInvite(resellerId, ownerOverride) {
       throw new Error('Identifiants proprio refusés par le routeur (ou routeur injoignable).');
     }
   }
-  if (vendeurCreds
+  const login = inviteRouterLogin(router, reseller, vendeurCreds);
+  if (login.blocked) {
+    throw new Error('Le compte MikroTik de ce revendeur existe déjà. Son mot de passe n’est plus sur ce téléphone : il n’a pas été changé, pour ne pas couper les téléphones déjà invités. Ces téléphones gardent l’accès après la mise à jour.');
+  }
+  if (vendeurCreds && vendeurCreds.username && vendeurCreds.password
     && (reseller.router_user !== vendeurCreds.username
       || reseller.router_pass !== vendeurCreds.password)) {
     reseller.router_user = vendeurCreds.username;
@@ -1216,8 +1537,8 @@ async function buildResellerInvite(resellerId, ownerOverride) {
       admin_host: router.admin_host || '',
       host: router.host || '',
       port: Number(router.port) || 8728,
-      username: vendeurCreds ? vendeurCreds.username : (router.username || ''),
-      password: vendeurCreds ? vendeurCreds.password : (router.password || ''),
+      username: login.username,
+      password: login.password,
     },
     profiles,
     stock,
@@ -1259,8 +1580,8 @@ async function buildResellerInvite(resellerId, ownerOverride) {
     name: reseller.hmp_name,
     guideText,
     shareText: guideText,
-    sharedCreds: !vendeurCreds,
-    needOwner: !vendeurCreds,
+    sharedCreds: login.shared,
+    needOwner: login.shared,
     meta: {
       profiles: profiles.length,
       stockRows: stock.length,
@@ -1286,12 +1607,14 @@ async function importResellerInvite(token) {
   }
   const routerId = Number(pack.router.id);
   const resellerId = Number(pack.reseller.id);
-  await putOne('routers', {
+  const previousRouter = await getOne('routers', routerId);
+  const incomingRouter = {
     ...pack.router,
     id: routerId,
     admin_host: pack.router.admin_host || '',
     port: Number(pack.router.port) || 8728,
-  });
+  };
+  await putOne('routers', mergeRestoredRouter(incomingRouter, previousRouter) || incomingRouter);
   const oldProfiles = (await getAll('profiles')).filter((item) => Number(item.router_id) === routerId);
   for (const profile of oldProfiles) await deleteOne('profiles', profile.id);
   for (const profile of pack.profiles || []) {
@@ -1371,6 +1694,7 @@ async function importResellerInvite(token) {
   }
   const currency = String(pack.currency || '');
   if (['XOF', 'CDF', 'EUR', 'USD'].includes(currency)) localStorage.setItem('opus.currency', currency);
+  scheduleDeviceVault();
   writeSession(null);
   const assignedCount = Array.isArray(pack.assigned) ? pack.assigned.length : 0;
   const stockTotal = (pack.stock || []).reduce((sum, row) => sum + (Number(row.remaining) || 0), 0);
@@ -1785,6 +2109,7 @@ function writeRouterOwner(routerId, username, password) {
   } catch {
     // Stockage indisponible : les comptes vendeur-* seront juste ignorés.
   }
+  scheduleDeviceVault();
 }
 
 // Dégrade l'utilisateur API vers le groupe restreint (ventes uniquement) et crée
@@ -1873,9 +2198,43 @@ function generateRouterPassword() {
   return out;
 }
 
+// reuse : le compte existe et on a encore son mot de passe.
+// keep : le compte existe mais le mot de passe local a disparu — ne pas le changer.
+// create : le compte n'existe pas encore.
+function resellerRouterPasswordPlan(exists, storedPass) {
+  const password = String(storedPass || '');
+  if (exists && password) return { action: 'reuse', password };
+  if (exists) return { action: 'keep', password: '' };
+  return { action: 'create', password: '' };
+}
+
+// Le compte dédié déjà en place n'est jamais remplacé par le compte partagé.
+// Sans son mot de passe, on n'émet pas d'invitation : elle écraserait l'accès
+// des téléphones qui l'ont encore.
+function inviteRouterLogin(router, reseller, creds) {
+  if (creds && creds.kept) return { blocked: true };
+  if (creds && creds.username && creds.password) {
+    return { username: creds.username, password: creds.password, shared: false };
+  }
+  if (reseller && reseller.router_user && reseller.router_pass) {
+    return {
+      username: reseller.router_user,
+      password: reseller.router_pass,
+      shared: false,
+    };
+  }
+  if (reseller && reseller.router_user) return { blocked: true };
+  return {
+    username: (router && router.username) || '',
+    password: (router && router.password) || '',
+    shared: true,
+  };
+}
+
 // Crée le compte vendeur-* si absent ; s'il existe, réutilise les identifiants
 // déjà émis (ré-envoyer une invitation ne casse pas l'installation du vendeur).
-// Rotation seulement si le compte a été recréé ou ses identifiants perdus.
+// Jamais de nouveau mot de passe sur un compte déjà en place : ça coupait
+// les téléphones qui avaient encore l'ancien.
 // En cas de succès avec des identifiants proprio fournis, ils sont retenus
 // (vérifiés par le routeur) pour les prochaines invitations.
 async function ensureResellerRouterUser(router, reseller, owner) {
@@ -1891,14 +2250,18 @@ async function ensureResellerRouterUser(router, reseller, owner) {
     commands.push(['/user/group/add', `=name=${SECURE_GROUP}`, `=policy=${SECURE_POLICIES}`]);
   }
   const exists = info[0].rows.length > 0;
-  let password;
-  if (exists && reseller.router_pass) {
-    password = reseller.router_pass;
-  } else {
+  const plan = resellerRouterPasswordPlan(exists, reseller.router_pass);
+  // Compte déjà créé mais mot de passe local perdu : on ne le change pas.
+  // Le régénérer coupait les téléphones qui avaient encore l'ancien.
+  if (plan.action === 'keep') {
+    if (commands.length) await routerRun(management, commands, 20000);
+    writeRouterOwner(router.id, owner.username, owner.password);
+    return { username: name, kept: true };
+  }
+  let password = plan.password;
+  if (plan.action === 'create') {
     password = generateRouterPassword();
-    commands.push(exists
-      ? ['/user/set', `=numbers=${name}`, `=password=${password}`, `=group=${SECURE_GROUP}`]
-      : ['/user/add', `=name=${name}`, `=group=${SECURE_GROUP}`, `=password=${password}`]);
+    commands.push(['/user/add', `=name=${name}`, `=group=${SECURE_GROUP}`, `=password=${password}`]);
   }
   if (commands.length) await routerRun(management, commands, 20000);
   writeRouterOwner(router.id, owner.username, owner.password);
@@ -1972,7 +2335,8 @@ async function listHotspotUsersByComment(router, name) {
 
 async function listSaleScripts(router, options = {}) {
   const owners = Array.isArray(options.owners) ? options.owners.filter(Boolean) : [];
-  const cacheKey = scriptListCacheKey(router, owners);
+  const bounds = Array.isArray(options.bounds) ? options.bounds.filter((item) => item && item.gt && item.lt) : [];
+  const cacheKey = scriptListCacheKey(router, owners, bounds);
   const cached = scriptListCache.get(cacheKey);
   if (!options.force && cached) {
     if (cached.entries && cached.expires > Date.now()) return cached.entries;
@@ -1998,6 +2362,44 @@ async function listSaleScripts(router, options = {}) {
     (results || []).forEach((result) => {
       (result?.rows || []).forEach((row) => rows.push(row));
     });
+    // Chaque lecture est isolée : un refus du routeur ne jette pas les
+    // scripts déjà reçus. hmp/mikhmon rattrape un owner qui n'est pas le mois.
+    // Si une de ces lectures échoue, on lit tous les noms : le rapport ne
+    // doit pas rester en dessous de ce qui est réellement sur le routeur.
+    let complete = true;
+    let extrasOk = true;
+    const extraQueries = [
+      ...bounds.map((item) => [`?>name=${item.gt}`, `?<name=${item.lt}`]),
+      ['?comment=hmp'],
+      ['?comment=mikhmon'],
+    ];
+    for (const words of extraQueries) {
+      try {
+        const extra = await routerRun(router, [[
+          '/system/script/print',
+          ...words,
+          '=.proplist=.id,name,owner,comment',
+        ]], 45000);
+        (extra || []).forEach((result) => {
+          (result?.rows || []).forEach((row) => rows.push(row));
+        });
+      } catch {
+        extrasOk = false;
+      }
+    }
+    if (!extrasOk && owners.length) {
+      try {
+        const all = await routerRun(router, [[
+          '/system/script/print',
+          '=.proplist=.id,name,owner,comment',
+        ]], 60000);
+        (all || []).forEach((result) => {
+          (result?.rows || []).forEach((row) => rows.push(row));
+        });
+      } catch {
+        complete = false;
+      }
+    }
     const seen = new Set();
     const parsed = [];
     rows.forEach((row) => {
@@ -2017,6 +2419,7 @@ async function listSaleScripts(router, options = {}) {
       || String(a.time || '').localeCompare(String(b.time || ''))
       || a.code.localeCompare(b.code)
     ));
+    parsed.complete = complete;
     writePersistedScriptList(cacheKey, parsed);
     return parsed;
   })();
@@ -2036,7 +2439,8 @@ async function findSaleScriptForCode(router, code, options = {}) {
   const today = localDateISO(new Date());
   const fromMonth = previousMonthKey();
   const owners = scriptOwnersBetween(`${fromMonth}-01`, today);
-  const entries = await listSaleScripts(router, { owners });
+  const bounds = scriptNameBounds(`${fromMonth}-01`, today);
+  const entries = await listSaleScripts(router, { owners, bounds });
   const hit = entries.find((entry) => entry.code === wanted);
   if (hit) return hit;
   // Pas de dump complet : trop lent. Les connexions anciennes sont déjà dans sales.
@@ -2985,14 +3389,22 @@ async function rematchAppSaleSourcesFor(resellerId = 0) {
   return updated;
 }
 
-/** Une seule ligne par code (évite les doublons sa6hiau5 / 1vf22kck). */
+// Une ligne par script journalier. Deux scripts du même code (reconnexion
+// ou code réutilisé un autre jour) sont deux ventes. Seul un doublon du
+// même script est retiré.
+function saleIdentityKey(sale) {
+  const script = String(sale?.script_key || '').trim();
+  if (script) return `script:${Number(sale?.router_id) || 0}:${script}`;
+  return `code:${Number(sale?.router_id) || 0}:${String(sale?.code || '').trim().toLowerCase()}:${saleDay(sale)}`;
+}
+
 async function dedupeSalesForRouter(routerId) {
   const sales = await getAll('sales');
   const best = new Map();
   const drop = [];
   for (const sale of sales) {
     if (routerId && Number(sale.router_id) !== Number(routerId)) continue;
-    const key = `${Number(sale.router_id)}:${String(sale.code || '').trim().toLowerCase()}`;
+    const key = saleIdentityKey(sale);
     const prev = best.get(key);
     if (!prev) {
       best.set(key, sale);
@@ -3102,8 +3514,13 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
     }
     await syncSideFixesOnce();
     const owners = scriptOwnersBetween(windowFrom, windowTo);
-    const sold = new Set(sales.map((sale) => `${sale.router_id}:${String(sale.code || '').trim().toLowerCase()}`));
+    const bounds = scriptNameBounds(windowFrom, windowTo);
     const scriptKeys = new Set(sales.map((sale) => sale.script_key).filter(Boolean));
+    const saleByScript = new Map();
+    sales.forEach((sale) => {
+      if (!sale || !sale.script_key) return;
+      saleByScript.set(`${Number(sale.router_id)}:${sale.script_key}`, sale);
+    });
     const marksByCode = new Map();
     appMarks.forEach((mark) => {
       if (!mark || mark.router_id == null || !mark.code) return;
@@ -3125,12 +3542,15 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
         router = routerForReseller(baseRouter, reseller) || baseRouter;
       }
       let entries = [];
+      let readComplete = false;
       try {
-        entries = await listSaleScripts(router, { owners, force: Boolean(force) });
-        entries = entries.filter((entry) => (
+        const listed = await listSaleScripts(router, { owners, bounds, force: true });
+        readComplete = listed.complete !== false;
+        entries = listed.filter((entry) => (
           entry.date >= String(windowFrom).slice(0, 10)
           && entry.date <= String(windowTo).slice(0, 10)
         ));
+        entries.complete = readComplete;
         readOk += 1;
         read += entries.length;
       } catch (error) {
@@ -3151,7 +3571,17 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
 
         // Vente déjà importée : mettre à jour HAP → AP si remis via l’app entre-temps.
         // On garde app_marks (preuve durable) ; on retire seulement la fiche assigned consommée.
-        if (scriptKeys.has(entry.scriptName) || sold.has(`${baseRouter.id}:${String(entry.code).trim().toLowerCase()}`)) {
+        const profile = matchProfileForScript(entry, profiles, baseRouter.id);
+        const price = scriptSalePrice(entry, profile);
+        if (scriptKeys.has(entry.scriptName)) {
+          const prev = saleByScript.get(`${Number(baseRouter.id)}:${entry.scriptName}`);
+          if (prev && (Number(prev.price) !== price || prev.sale_date !== entry.date)) {
+            prev.price = price;
+            prev.sale_date = entry.date;
+            prev.profile_id = profile ? profile.id : (prev.profile_id || 0);
+            prev.profile_name = profile ? profile.name : (prev.profile_name || entry.uptimeHint || '');
+            freshSales.push(prev);
+          }
           if (source === 'AP') {
             toMark.push(entry);
             await upgradeSalesSourceToApp(baseRouter.id, entry.code);
@@ -3176,7 +3606,6 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
           unmatched += 1;
           if (label) missingNames.add(label);
         }
-        const profile = matchProfileForScript(entry, profiles, baseRouter.id);
         const connectedAt = scriptConnectedAt(entry);
         freshSales.push({
           reseller_id: owner ? owner.id : 0,
@@ -3186,7 +3615,7 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
           profile_name: profile ? profile.name : (entry.uptimeHint || ''),
           code: entry.code,
           password: held && held.password && held.password !== held.name ? held.password : '',
-          price: entry.price != null ? entry.price : (profile ? profile.price : 0),
+          price,
           validity: entry.validity || (profile ? profile.validity : ''),
           limit_uptime: profile ? (profile.limit_uptime || '') : (entry.uptimeHint || ''),
           comment: entry.comment,
@@ -3197,7 +3626,6 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
           connected_at: `${entry.date} ${entry.time || ''}`.trim(),
         });
         if (source === 'AP') toMark.push(entry);
-        sold.add(`${baseRouter.id}:${String(entry.code).trim().toLowerCase()}`);
         scriptKeys.add(entry.scriptName);
         if (held) {
           dropAssigned.push(held.id);
@@ -3209,13 +3637,16 @@ async function syncHapSales({ resellerId = 0, routerId = 0, from = '', to = '', 
       }
       await markSaleScriptsAsApp(router, toMark);
       await writeSalesBatch(freshSales, dropAssigned);
-      const removedHere = await reconcileMissingScriptSales(
-        baseRouter.id,
-        entries,
-        String(windowFrom).slice(0, 10),
-        String(windowTo).slice(0, 10),
-        sales,
-      );
+      // Lecture incomplète : on ajoute ce qu'on a vu, on ne retire rien.
+      const removedHere = readComplete
+        ? await reconcileMissingScriptSales(
+          baseRouter.id,
+          entries,
+          String(windowFrom).slice(0, 10),
+          String(windowTo).slice(0, 10),
+          sales,
+        )
+        : 0;
       removed += removedHere;
       let deduped = 0;
       if (createdHere || !salesDedupedRouters.has(baseRouter.id)) {
@@ -3285,10 +3716,12 @@ async function pendingRemises(resellerId) {
 }
 
 async function listActiveSessions(router) {
+  // Plus de 10 s : sinon la première adresse n’a que 2,5 s et un routeur
+  // lent est déclaré vide alors que des clients sont en ligne.
   const results = await routerRun(router, [[
     '/ip/hotspot/active/print',
     '=.proplist=user,address,mac-address,uptime,idle-time,bytes-in,bytes-out,server,login-by,comment',
-  ]], 10000);
+  ]], 20000);
   return results[0]?.rows || [];
 }
 
@@ -3430,7 +3863,7 @@ function dedupeSaleRows(rows) {
   const seen = new Set();
   const out = [];
   for (const sale of rows) {
-    const key = `${Number(sale.router_id)}:${String(sale.code || '').trim().toLowerCase()}:${sale.connected_at || sale.sale_date || ''}`;
+    const key = saleIdentityKey(sale);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(sale);
@@ -3479,23 +3912,31 @@ async function purgeNonScriptSales() {
   return removed;
 }
 
-/** Retire les ventes locales dont le script MikroTik n’existe plus (lecture réussie uniquement). */
-async function reconcileMissingScriptSales(routerId, entries, windowFrom, windowTo, salesRows = null) {
+// Ventes locales de la période dont le script n'est plus sur le routeur.
+function salesMissingFromRouter(sales, entries, routerId, windowFrom, windowTo) {
   const liveKeys = new Set((entries || []).map((entry) => entry.scriptName).filter(Boolean));
-  const sales = salesRows || await getAll('sales');
-  let removed = 0;
-  for (let index = sales.length - 1; index >= 0; index -= 1) {
-    const sale = sales[index];
-    if (Number(sale.router_id) !== Number(routerId)) continue;
-    if (!sale.script_key) continue;
+  return (sales || []).filter((sale) => {
+    if (Number(sale.router_id) !== Number(routerId)) return false;
+    if (!sale.script_key) return false;
     const day = String(sale.sale_date || '').slice(0, 10);
-    if (day && (day < windowFrom || day > windowTo)) continue;
-    if (liveKeys.has(sale.script_key)) continue;
+    if (day && (day < windowFrom || day > windowTo)) return false;
+    return !liveKeys.has(sale.script_key);
+  });
+}
+
+// Après une lecture complète seulement : le rapport reprend exactement
+// les scripts encore présents sur le MikroTik.
+async function reconcileMissingScriptSales(routerId, entries, windowFrom, windowTo, salesRows = null) {
+  const sales = salesRows || await getAll('sales');
+  const drop = salesMissingFromRouter(sales, entries, routerId, windowFrom, windowTo);
+  for (const sale of drop) {
     await deleteOne('sales', sale.id);
-    if (salesRows) sales.splice(index, 1);
-    removed += 1;
+    if (salesRows) {
+      const index = salesRows.indexOf(sale);
+      if (index >= 0) salesRows.splice(index, 1);
+    }
   }
-  return removed;
+  return drop.length;
 }
 
 function sumPrices(rows) {
@@ -3612,11 +4053,17 @@ async function handle(method, url, body) {
   const path = parsed.pathname;
   const query = parsed.searchParams;
 
+  // Avant la licence et avant l'écran revendeur : une mise à jour qui a vidé
+  // le WebView retrouve le compte et le mot de passe MikroTik.
+  await ensureDeviceVault();
+
   if (method === 'GET' && path === '/api/status') {
+    const vault = await ensureDeviceVault();
     const [admins, resellers] = await Promise.all([getAll('admins'), getAll('resellers')]);
     return ok({
       needsSetup: admins.length === 0 && resellers.length === 0,
       timeZone,
+      restored: Boolean(vault.restored),
     });
   }
 

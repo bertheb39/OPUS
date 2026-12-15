@@ -315,7 +315,7 @@ async function api(url, options = {}) {
   return localApi(url, options);
 }
 
-const APP_VERSION = '2.8.15';
+const APP_VERSION = '2.8.16';
 const UPDATE_REPO = 'bertheb39/OPUS';
 const activityKey = 'opus.activity';
 const currencyKey = 'opus.currency';
@@ -412,8 +412,168 @@ async function resolveLatestReleaseUpdate() {
     version,
     downloadUrl: asset.browser_download_url,
     fileName: asset.name || '',
+    notes: String(release.body || ''),
     repo: UPDATE_REPO,
   };
+}
+
+function inlineReleaseNote(value) {
+  return esc(value)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function releaseNoteLines(block) {
+  const lines = [];
+  String(block || '').split('\n').forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const fresh = /^[-*]\s+/.test(trimmed) || /^#{1,3}\s+/.test(trimmed);
+    if (fresh || !lines.length) lines.push(trimmed);
+    else lines[lines.length - 1] += ` ${trimmed}`;
+  });
+  return lines;
+}
+
+function releaseNoteBlockHtml(lines) {
+  if (!lines.length) return '';
+  const bullets = lines.every((line) => /^[-*]\s+/.test(line));
+  if (bullets) {
+    return `<ul>${lines.map((line) => `<li><span>${inlineReleaseNote(line.replace(/^[-*]\s+/, ''))}</span></li>`).join('')}</ul>`;
+  }
+  return `<p>${lines.map(inlineReleaseNote).join('<br>')}</p>`;
+}
+
+function releaseNotesHtml(body) {
+  const text = String(body || '').replace(/\r\n/g, '\n').trim();
+  if (!text) {
+    return '<p class="update-note-empty">Les corrections de cette version ne sont pas encore rédigées.</p>';
+  }
+  const cards = [];
+  let current = null;
+  const push = () => {
+    if (current) cards.push(current);
+  };
+  text.split(/\n{2,}/).forEach((block) => {
+    const lines = releaseNoteLines(block);
+    if (!lines.length) return;
+    const heading = lines[0].match(/^#{1,3}\s+(.*)$/);
+    if (heading && lines.length === 1) {
+      push();
+      current = { title: heading[1], blocks: [] };
+      return;
+    }
+    if (heading) {
+      push();
+      current = { title: heading[1], blocks: [lines.slice(1)] };
+      return;
+    }
+    if (!current) current = { title: '', blocks: [] };
+    current.blocks.push(lines);
+  });
+  push();
+  return cards.map((card) => {
+    const title = card.title ? `<h2>${inlineReleaseNote(card.title)}</h2>` : '';
+    const bodyHtml = card.blocks.map(releaseNoteBlockHtml).join('');
+    return `<section class="update-note">${title}${bodyHtml}</section>`;
+  }).join('');
+}
+
+function formatUpdateSize(bytes) {
+  const size = Math.max(0, Number(bytes) || 0);
+  if (size < 1024) return `${Math.round(size)} o`;
+  if (size < 1024 * 1024) return `${Math.round(size / 1024)} Ko`;
+  return `${(size / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
+}
+
+function paintUpdateProgress(overlay, received, total, status) {
+  const fill = overlay.querySelector('[data-update-fill]');
+  const label = overlay.querySelector('[data-update-label]');
+  const pctNode = overlay.querySelector('[data-update-pct]');
+  const track = overlay.querySelector('[data-update-track]');
+  const known = total > 0;
+  const pct = known ? Math.max(0, Math.min(100, Math.round((received / total) * 100))) : 0;
+  if (fill) {
+    fill.classList.toggle('is-unknown', !known);
+    fill.style.width = known ? `${pct}%` : '';
+  }
+  if (track) track.setAttribute('aria-valuenow', String(pct));
+  if (pctNode) pctNode.textContent = known ? `${pct} %` : '…';
+  if (!label) return;
+  if (status) label.textContent = status;
+  else if (known) label.textContent = `${formatUpdateSize(received)} sur ${formatUpdateSize(total)}`;
+  else label.textContent = formatUpdateSize(received);
+}
+
+function saveUpdateBlob(blob, fileName) {
+  const link = document.createElement('a');
+  const objectUrl = URL.createObjectURL(blob);
+  link.href = objectUrl;
+  link.download = fileName || 'Tickets-mise-a-jour';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+}
+
+async function streamUpdateDownload(url, onProgress) {
+  const response = await fetch(`/api/update-file?url=${encodeURIComponent(url)}`);
+  if (!response.ok || !response.body) {
+    let message = 'Téléchargement impossible.';
+    try {
+      const payload = await response.json();
+      if (payload && payload.error) message = payload.error;
+    } catch { /* le corps n'est pas du JSON */ }
+    throw new Error(message);
+  }
+  const total = Number(response.headers.get('content-length')) || 0;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let received = 0;
+  onProgress(0, total);
+  while (true) {
+    const step = await reader.read();
+    if (step.done) break;
+    chunks.push(step.value);
+    received += step.value.length;
+    onProgress(received, total);
+  }
+  return new Blob(chunks, { type: 'application/octet-stream' });
+}
+
+async function runAppUpdate(target, overlay) {
+  const button = overlay.querySelector('[data-update-download]');
+  const box = overlay.querySelector('[data-update-download-box]');
+  if (button) button.hidden = true;
+  if (box) box.hidden = false;
+  const paint = (received, total, status) => paintUpdateProgress(overlay, received, total, status);
+  paint(0, 0, 'Préparation…');
+  try {
+    const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.RouterOs;
+    if (plugin && typeof plugin.downloadUpdate === 'function' && isAndroidApp() && /\.apk$/i.test(target.fileName || target.downloadUrl || '')) {
+      const listener = await plugin.addListener('updateProgress', (event) => {
+        paint(Number(event && event.received) || 0, Number(event && event.total) || 0);
+      });
+      try {
+        await plugin.downloadUpdate({
+          url: target.downloadUrl,
+          fileName: target.fileName || '',
+        });
+      } finally {
+        listener.remove();
+      }
+      paint(1, 1, 'Confirmez l’installation, puis ouvrez la nouvelle version.');
+      return;
+    }
+    const blob = await streamUpdateDownload(target.downloadUrl, (received, total) => paint(received, total));
+    const fallbackName = `Tickets-${target.version || 'mise-a-jour'}${isAndroidApp() ? '.apk' : '.exe'}`;
+    saveUpdateBlob(blob, target.fileName || fallbackName);
+    paint(1, 1, 'Fichier enregistré. Ouvrez-le pour installer, puis relancez Tickets.');
+  } catch (error) {
+    if (button) button.hidden = false;
+    if (box) box.hidden = true;
+    showToast(error.message || 'Téléchargement impossible.', 'err');
+  }
 }
 
 function showMandatoryUpdate(target) {
@@ -429,26 +589,23 @@ function showMandatoryUpdate(target) {
   document.body.classList.add('update-locked');
   overlay.innerHTML = `
     <section class="update-gate-card">
-      <h1>Mise à jour obligatoire</h1>
-      <p>Une nouvelle mise à jour est disponible Ticket Version ${esc(target.version)}</p>
+      <h1>Mise à jour</h1>
+      <p class="update-version">Version ${esc(target.version)}</p>
       <p class="meta">Version installée : ${esc(APP_VERSION)}</p>
-      <p>Installez cette version pour continuer. L’application reste bloquée tant que la mise à jour n’est pas installée.</p>
+      <div class="update-notes">${releaseNotesHtml(target.notes)}</div>
+      <div class="update-download" data-update-download-box hidden>
+        <strong data-update-pct>0 %</strong>
+        <div class="update-download-track" data-update-track role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="update-download-fill" data-update-fill></div>
+        </div>
+        <p data-update-label>Préparation…</p>
+      </div>
       <button type="button" class="btn-sell btn-block" data-update-download>Mettre à jour</button>
-      <p class="help" data-update-hint hidden>Téléchargement lancé. Installez le fichier puis rouvrez Tickets.</p>
     </section>
   `;
   const button = overlay.querySelector('[data-update-download]');
-  const hint = overlay.querySelector('[data-update-hint]');
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    try {
-      await openExternal(target.downloadUrl);
-      if (hint) hint.hidden = false;
-    } catch (error) {
-      showToast(error.message || 'Téléchargement impossible.', 'err');
-    } finally {
-      button.disabled = false;
-    }
+  button.addEventListener('click', () => {
+    runAppUpdate(target, overlay);
   });
 }
 
@@ -820,7 +977,7 @@ function actifsTableHtml(sessions, { admin = false } = {}) {
           </tr>
         </thead>
         <tbody>
-          ${rows || '<tr><td colspan="5" class="empty-row">Aucun client payé connecté pour le moment.</td></tr>'}
+          ${rows || '<tr><td colspan="5" class="empty-row">Aucun client connecté pour le moment.</td></tr>'}
         </tbody>
       </table>
     </div>
@@ -881,6 +1038,7 @@ async function openAboutSheet() {
       <img class="about-logo" src="Logo.png?v=1" alt="" width="112" height="112">
       <p class="about-name" id="about-title">HORIZON&nbsp;TEAM</p>
       <p class="about-line">Cette application est conçue par <strong>HORIZON&nbsp;TEAM</strong></p>
+      <p class="about-version">Version ${esc(APP_VERSION)}</p>
       <div class="about-contacts">
         <button type="button" class="about-wa" data-about-wa disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2A8.7 8.7 0 0 0 4.6 16.3L3.4 20.6l4.4-1.2A8.8 8.8 0 1 0 12 3.2zm4.9 12.3c-.2.6-1.2 1.1-1.7 1.2-.4.1-1 .1-1.6-.1-.4-.1-.8-.3-1.4-.5-2.5-1.1-4.1-3.6-4.2-3.7-.1-.2-1-1.3-1-2.5s.6-1.8.9-2c.2-.2.5-.3.9-.3h.3c.2 0 .4 0 .6.4.2.5.7 1.7.8 1.8.1.1.1.3 0 .4-.1.2-.1.3-.2.4l-.4.4c-.1.1-.2.2-.1.5.1.2.6 1 1.3 1.6.9.8 1.6 1 1.9 1.2.2.1.4.1.5-.1.2-.2.6-.7.7-.9.2-.2.3-.2.5-.1.2.1 1.4.6 1.6.8.2.1.4.2.5.3.1.2.1.6-.1 1.1z"/></svg>
@@ -977,5 +1135,58 @@ document.addEventListener('click', (event) => {
   event.stopPropagation();
   openAboutSheet();
 });
+
+const moneyRingLength = 2 * Math.PI * 46;
+let moneyCreepTimer = 0;
+
+function moneyLoadMarkup(progress, fallback) {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(progress?.pct) || 0)));
+  const label = progress?.label || fallback || 'Préparation';
+  const offset = (moneyRingLength * (1 - pct / 100)).toFixed(1);
+  return `
+    <div class="money-load" role="status" aria-live="polite">
+      <div class="money-load-card">
+        <div class="money-ring-wrap">
+          <svg class="money-ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="money-ring-track" cx="60" cy="60" r="46"></circle>
+            <circle class="money-ring-value" cx="60" cy="60" r="46" transform="rotate(-90 60 60)" stroke-dasharray="${moneyRingLength.toFixed(1)}" stroke-dashoffset="${offset}"></circle>
+          </svg>
+          <strong data-money-pct>${pct} %</strong>
+        </div>
+        <p data-money-level>${esc(label)}</p>
+      </div>
+    </div>
+  `;
+}
+
+function paintMoneyLoad(pct, label) {
+  const root = document.querySelector('.money-load');
+  if (!root) return;
+  const next = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  const num = root.querySelector('[data-money-pct]');
+  const name = root.querySelector('[data-money-level]');
+  const ring = root.querySelector('.money-ring-value');
+  if (num) num.textContent = `${next} %`;
+  if (name && label) name.textContent = label;
+  if (ring) ring.style.strokeDashoffset = (moneyRingLength * (1 - next / 100)).toFixed(1);
+}
+
+function stopMoneyCreep() {
+  clearInterval(moneyCreepTimer);
+  moneyCreepTimer = 0;
+}
+
+function runMoneyCreep(isCurrent, from, to, onTick) {
+  stopMoneyCreep();
+  let pct = from;
+  moneyCreepTimer = setInterval(() => {
+    if (!isCurrent() || pct >= to) {
+      if (!isCurrent()) stopMoneyCreep();
+      return;
+    }
+    pct += 1;
+    onTick(pct);
+  }, 320);
+}
 
 document.addEventListener('DOMContentLoaded', installAboutEntry);

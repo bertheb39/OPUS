@@ -285,6 +285,9 @@ async function boot() {
   try {
     const status = await api('/api/status');
     statusNeedsSetup = Boolean(status.needsSetup);
+    if (status.restored) {
+      showToast('Compte et accès routeur restaurés après la mise à jour.', 'ok', 6000);
+    }
   } catch {
     statusNeedsSetup = true;
   }

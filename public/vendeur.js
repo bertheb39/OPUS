@@ -13,6 +13,8 @@ const state = {
   periodKind: 'today',
   usage: {},
   usageWarning: '',
+  reportSyncing: false,
+  reportProgress: null,
   actifs: null,
   actifsWarning: '',
   selected: null,
@@ -299,6 +301,7 @@ function renderHistory() {
     : 'À reverser';
   app.innerHTML = `
     <div class="sheet" data-screen="history">
+    ${state.reportSyncing ? moneyLoadMarkup(state.reportProgress, 'Lecture du routeur') : ''}
     ${holdBanner()}
     <div class="stat-grid">
       ${statCard("Aujourd'hui", report ? report.today.count : null, report ? report.today.amount : null, { period: 'today', selected: kind === 'today' })}
@@ -351,7 +354,7 @@ function renderActifs() {
           ${clock ? `<span class="actifs-live-clock">${esc(clock)}</span>` : ''}
         </span>
       </div>
-      ${state.actifsWarning ? `<p class="meta">${esc(state.actifsWarning)}</p>` : ''}
+      ${state.actifsWarning ? `<p class="meta" data-actifs-warning>${esc(state.actifsWarning)}</p>` : '<p class="meta" data-actifs-warning hidden></p>'}
       <div data-actifs-body>${state.busy && !state.actifs ? '<p class="meta">Chargement…</p>' : actifsTableHtml(list, { admin: false })}</div>
     </section>
     </div>
@@ -470,15 +473,58 @@ async function loadSales(options = {}) {
   if (!localOnly) loadUsage();
 }
 
+let reportSyncToken = 0;
+
+function setReportProgress(pct, label) {
+  const next = {
+    pct: Math.max(0, Math.min(100, Math.round(pct))),
+    label,
+  };
+  state.reportProgress = next;
+  paintMoneyLoad(next.pct, label);
+}
+
 function refreshSalesView(options = {}) {
+  const token = ++reportSyncToken;
   const stamp = ++salesViewStamp;
+  let done = false;
+  state.reportSyncing = true;
+  state.reportProgress = { pct: 10, label: 'Préparation' };
   render(options.resetScroll ? { resetScroll: true } : {});
-  loadSales({ sync: false, stamp }).then(() => {
-    if (state.screen === 'history' && !state.busy) render();
-  }).catch((error) => showToast(error.message, 'err'));
-  loadSales({ stamp }).then(() => {
-    if (state.screen === 'history' && !state.busy) render();
-  }).catch(() => {});
+  loadSales({ sync: false, stamp })
+    .then(() => {
+      if (token !== reportSyncToken || state.screen !== 'history') return null;
+      setReportProgress(36, 'Données locales');
+      render();
+      setReportProgress(55, 'Lecture du routeur');
+      runMoneyCreep(
+        () => token === reportSyncToken && state.screen === 'history',
+        55,
+        92,
+        (pct) => setReportProgress(pct, state.reportProgress?.label || 'Lecture du routeur'),
+      );
+      return loadSales({ stamp });
+    })
+    .then(() => {
+      if (token !== reportSyncToken || state.screen !== 'history') return;
+      stopMoneyCreep();
+      setReportProgress(100, 'Rapport prêt');
+      done = true;
+    })
+    .catch((error) => {
+      if (token === reportSyncToken) showToast(error.message, 'err');
+    })
+    .finally(() => {
+      stopMoneyCreep();
+      const hide = () => {
+        if (token !== reportSyncToken) return;
+        state.reportSyncing = false;
+        state.reportProgress = null;
+        if (state.screen === 'history') render();
+      };
+      if (done) setTimeout(hide, 360);
+      else hide();
+    });
 }
 
 let usageToken = 0;
@@ -513,8 +559,14 @@ async function loadActifs() {
   try {
     const data = await api('/api/vendeur/actifs');
     if (token !== actifsToken) return;
-    state.actifs = data;
-    state.actifsWarning = data.warning || '';
+    const previous = state.actifs?.sessions || [];
+    if (data.warning && !(data.sessions || []).length && previous.length) {
+      state.actifsWarning = data.warning;
+      state.actifs = { ...state.actifs, warning: data.warning };
+    } else {
+      state.actifs = data;
+      state.actifsWarning = data.warning || '';
+    }
   } catch (error) {
     if (token !== actifsToken) return;
     state.actifsWarning = error.message;
@@ -529,6 +581,11 @@ async function loadActifs() {
     if (live && body) {
       live.innerHTML = `<span class="actifs-live-count">${esc(list.length)} en ligne</span>${clock ? `<span class="actifs-live-clock">${esc(clock)}</span>` : ''}`;
       body.innerHTML = actifsTableHtml(list, { admin: false });
+      const warn = document.querySelector('[data-actifs-warning]');
+      if (warn) {
+        warn.hidden = !state.actifsWarning;
+        warn.textContent = state.actifsWarning || '';
+      }
     } else {
       render();
     }
@@ -815,6 +872,9 @@ async function idleLogout() {
 async function boot() {
   watchIdle(idleLogout);
   if (await enforceAppUpdate()) return;
+  try {
+    await api('/api/status');
+  } catch { /* la restauration a déjà eu sa chance */ }
   if (typeof hydrateWorkspaceLicense === 'function') {
     hydrateWorkspaceLicense().then(() => {
       if (state.authed) render();

@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { parseProfileScript, formatSaleComment, generateResellerCode, generateTicketCode, isLimitUptime, normalizeResellerName, validateResellerName, localDateISO, currentMonthKey, monthRange } from './hmp.js';
 import { encodeSentence, takeSentence } from './protocol.js';
 import { createHotspotUser, endpointFrom, fetchProfiles, runCommands } from './mikrotik.js';
+import { assertReleaseDownloadUrl } from './pc-server.mjs';
 
 // Version unique : APP_VERSION (web), package.json et build.gradle doivent rester
 // alignés — sinon le verrou de mise à jour bloque les appareils déjà à jour.
@@ -15,6 +16,48 @@ const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.u
 const gradleVersion = (gradle.match(/versionName\s+"([^"]+)"/) || [])[1];
 assert.equal(appVersion, pkgVersion, `APP_VERSION (${appVersion}) ≠ package.json (${pkgVersion})`);
 assert.equal(gradleVersion, pkgVersion, `versionName (${gradleVersion}) ≠ package.json (${pkgVersion})`);
+
+const commonEl = () => ({
+  classList: { contains: () => false, add() {}, remove() {}, toggle() {} },
+  addEventListener() {},
+  appendChild() {},
+  setAttribute() {},
+  remove() {},
+  style: {},
+  dataset: {},
+  hidden: false,
+});
+const commonCtx = {
+  console,
+  document: {
+    documentElement: commonEl(),
+    body: commonEl(),
+    addEventListener() {},
+    getElementById: () => null,
+    querySelector: () => null,
+    createElement: () => commonEl(),
+  },
+};
+commonCtx.window = commonCtx;
+vm.createContext(commonCtx);
+vm.runInContext(commonJs, commonCtx);
+const sampleNotes = '## Correctif\n\n- Premier point\n  suite du point\n- **Deuxième**\n\n<script>alert(1)</script>';
+const notesHtml = commonCtx.releaseNotesHtml(sampleNotes);
+assert.match(notesHtml, /<section class="update-note">/);
+assert.match(notesHtml, /<h2>Correctif<\/h2>/);
+assert.match(notesHtml, /<li><span>Premier point suite du point<\/span><\/li>/);
+assert.match(notesHtml, /<strong>Deuxième<\/strong>/);
+assert.match(notesHtml, /&lt;script&gt;/);
+assert.match(commonCtx.releaseNotesHtml(''), /pas encore rédigées/);
+assert.equal(commonCtx.formatUpdateSize(1536 * 1024), '1,5 Mo');
+assert.equal(
+  assertReleaseDownloadUrl('https://github.com/bertheb39/OPUS/releases/download/v2.8.16/Tickets-2.8.16.apk'),
+  'https://github.com/bertheb39/OPUS/releases/download/v2.8.16/Tickets-2.8.16.apk',
+);
+assert.throws(
+  () => assertReleaseDownloadUrl('https://example.com/Tickets-2.8.16.apk'),
+  /invalide/,
+);
 
 const script = `:put (",remc,100,24h,100,,Disable,Disable,");
 :local mode "X";
@@ -277,7 +320,50 @@ assert.equal(entry.validity, '24h');
 assert.equal(entry.uptimeHint, '3H');
 assert.equal(entry.comment, 'vc-864-11.02.26-HORIZON');
 assert.equal(local.parseSaleScriptName('trop-court'), null);
-assert.equal(local.parseSaleScriptName('11/02/2026-|-09:41:03-|-864-|-100-|-a-|-m-|-24h-|-3H-|-x'), null);
+assert.equal(
+  local.parseSaleScriptName('11/02/2026-|-09:41:03-|-864-|-100-|-a-|-m-|-24h-|-3H-|-x').date,
+  '2026-02-11',
+);
+assert.equal(
+  local.parseSaleScriptName('2026-12-14-|-08:00:00-|-abc234-|-200').price,
+  200,
+);
+assert.equal(
+  local.parseSaleScriptName('14.12.2026-|-08:00:00-|-abc234-|-200').date,
+  '2026-12-14',
+);
+assert.equal(
+  local.parseSaleScriptName('dec/14/2026-|-09:41:03-|-864-|-100-|-1.2.3.4-|-AA-|-24h-|-3H-|-vc').date,
+  '2026-12-14',
+);
+assert.equal(local.parseSaleScriptName('dec/14/2026-|-09:41:03-|-864-|-100-|-1.2.3.4-|-AA-|-24h-|-3H-|-vc').price, 100);
+assert.equal(local.scriptSalePrice({ price: null }, { price: 500 }), 500);
+assert.equal(local.scriptSalePrice({ price: 0 }, { price: 500 }), 500);
+assert.equal(local.scriptSalePrice({ price: 1000 }, { price: 500 }), 1000);
+assert.equal(local.dedupeSaleRows([
+  { router_id: 1, code: 'abc', script_key: 'script-a', connected_at: '2026-12-14 10:00:00', sale_date: '2026-12-14' },
+  { router_id: 1, code: 'abc', script_key: 'script-b', connected_at: '2026-12-14 10:00:00', sale_date: '2026-12-14' },
+]).length, 2);
+assert.equal(local.routerAttemptBudget(0, 2, 20000), 12000);
+assert.equal(local.routerAttemptBudget(0, 2, 10000), 2500);
+assert.deepEqual(j(local.scriptNameBounds('2026-12-14', '2026-12-14')), [
+  { gt: '2026-12-', lt: '2027-01-' },
+  { gt: 'dec/01/2026', lt: 'jan/01/2027' },
+]);
+assert.deepEqual(
+  local.salesMissingFromRouter(
+    [
+      { id: 1, router_id: 7, script_key: 'keep', sale_date: '2026-12-14' },
+      { id: 2, router_id: 7, script_key: 'gone', sale_date: '2026-12-14' },
+      { id: 3, router_id: 7, script_key: 'old', sale_date: '2026-11-02' },
+    ],
+    [{ scriptName: 'keep' }],
+    7,
+    '2026-12-01',
+    '2026-12-14',
+  ).map((sale) => sale.id),
+  [2],
+);
 assert.equal(local.parseSaleScriptName(scriptName.replace(/-\|-/g, '|--|')).code, '864');
 assert.equal(
   local.scriptConnectedAt({ date: '2026-02-11', time: '09:41:03' }).getTime(),
@@ -308,6 +394,60 @@ assert.equal(local.resellerRouterUserName({ id: 3, hmp_name: '' }), 'vendeur-ven
 assert.ok(local.resellerRouterUserName({ id: 1, hmp_name: 'x'.repeat(80) }).length <= 32);
 assert.match(local.generateRouterPassword(), /^[A-Za-z0-9]{16}$/);
 assert.notEqual(local.generateRouterPassword(), local.generateRouterPassword());
+assert.deepEqual(j(local.inviteRouterLogin(
+  { username: 'api', password: 'partage' },
+  { router_user: 'vendeur-ali-3', router_pass: 'secret' },
+  null,
+)), { username: 'vendeur-ali-3', password: 'secret', shared: false });
+assert.deepEqual(j(local.inviteRouterLogin(
+  { username: 'api', password: 'partage' },
+  { router_user: 'vendeur-ali-3', router_pass: '' },
+  { username: 'vendeur-ali-3', kept: true },
+)), { blocked: true });
+assert.equal(local.inviteRouterLogin(
+  { username: 'api', password: 'partage' },
+  { router_user: '', router_pass: '' },
+  null,
+).shared, true);
+assert.equal(local.mergeRestoredRouter(
+  { id: 1, username: '', password: '' },
+  { id: 1, username: 'vendeur-ali-3', password: 'secret' },
+).password, 'secret');
+assert.equal(local.mergeRestoredRouter(
+  { id: 1, username: 'vendeur-ali-3', password: 'secret' },
+  { id: 1, username: 'api', password: 'partage' },
+).password, 'secret');
+assert.deepEqual(j(local.vaultSessionToRestore(
+  null,
+  { type: 'reseller', id: 4 },
+  [],
+  [{ id: 4, active: 1 }],
+)), { type: 'reseller', id: 4 });
+assert.equal(local.vaultSessionToRestore(
+  { type: 'reseller', id: 4 },
+  { type: 'admin', id: 1 },
+  [{ id: 1 }],
+  [{ id: 4, active: 1 }],
+), null);
+assert.deepEqual(j(local.resellerRouterPasswordPlan(true, 'secret')), { action: 'reuse', password: 'secret' });
+assert.deepEqual(j(local.resellerRouterPasswordPlan(true, '')), { action: 'keep', password: '' });
+assert.deepEqual(j(local.resellerRouterPasswordPlan(false, '')), { action: 'create', password: '' });
+assert.deepEqual(j(local.resellerRouterPasswordPlan(false, 'secret')), { action: 'create', password: '' });
+assert.equal(local.deviceVaultShouldRestore(0, 0, { opusVault: 1, resellers: [{ id: 1 }] }), true);
+assert.equal(local.deviceVaultShouldRestore(1, 0, { opusVault: 1, admins: [{ id: 1 }] }), false);
+assert.equal(local.deviceVaultShouldRestore(0, 0, { opusVault: 1, admins: [], resellers: [] }), false);
+assert.equal(local.deviceVaultShouldRestore(0, 0, null), false);
+const scriptA = '2026-12-14-|-08:00:00-|-abc234-|-100-|-1.1.1.1-|-aa-|-24h-|-3H-|-vc';
+const scriptB = '2026-12-14-|-18:00:00-|-abc234-|-100-|-1.1.1.1-|-aa-|-24h-|-3H-|-vc';
+assert.notEqual(
+  local.saleIdentityKey({ router_id: 1, code: 'abc234', script_key: scriptA, sale_date: '2026-12-14' }),
+  local.saleIdentityKey({ router_id: 1, code: 'abc234', script_key: scriptB, sale_date: '2026-12-14' }),
+);
+assert.equal(
+  local.saleIdentityKey({ router_id: 1, code: 'abc234', script_key: scriptA, sale_date: '2026-12-14' }),
+  local.saleIdentityKey({ router_id: 1, code: 'ABC234', script_key: scriptA, sale_date: '2026-12-14' }),
+);
+assert.equal(await local.reconcileMissingScriptSales(1, [], '2026-12-01', '2026-12-14', []), 0);
 
 // Attribution des ventes : en cas d'ambiguïté le revendeur le plus spécifique
 // gagne — jamais un choix arbitraire.

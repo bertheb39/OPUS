@@ -891,32 +891,15 @@ function renderActifs() {
         </span>
       </div>
       <p class="meta">Routeur : <strong>${esc(routerName)}</strong></p>
+      <p class="meta" data-actifs-warning ${state.actifsWarning ? '' : 'hidden'}>${esc(state.actifsWarning || '')}</p>
       <div data-actifs-body>${actifsTableHtml(list, { admin: true })}</div>
     </section>
   `;
 }
 
-const moneyRingLength = 2 * Math.PI * 46;
-
 function moneyLoadHtml(fallback) {
   if (!state.moneySyncing) return '';
-  const pct = Math.max(0, Math.min(100, Math.round(Number(state.moneyProgress?.pct) || 0)));
-  const label = state.moneyProgress?.label || fallback || 'Préparation';
-  const offset = (moneyRingLength * (1 - pct / 100)).toFixed(1);
-  return `
-    <div class="money-load" role="status" aria-live="polite">
-      <div class="money-load-card">
-        <div class="money-ring-wrap">
-          <svg class="money-ring" viewBox="0 0 120 120" aria-hidden="true">
-            <circle class="money-ring-track" cx="60" cy="60" r="46"></circle>
-            <circle class="money-ring-value" cx="60" cy="60" r="46" transform="rotate(-90 60 60)" stroke-dasharray="${moneyRingLength.toFixed(1)}" stroke-dashoffset="${offset}"></circle>
-          </svg>
-          <strong data-money-pct>${pct} %</strong>
-        </div>
-        <p data-money-level>${esc(label)}</p>
-      </div>
-    </div>
-  `;
+  return moneyLoadMarkup(state.moneyProgress, fallback);
 }
 
 function setMoneyProgress(pct, label) {
@@ -925,34 +908,16 @@ function setMoneyProgress(pct, label) {
     label,
   };
   state.moneyProgress = next;
-  const root = document.querySelector('.money-load');
-  if (!root) return;
-  const num = root.querySelector('[data-money-pct]');
-  const name = root.querySelector('[data-money-level]');
-  const ring = root.querySelector('.money-ring-value');
-  if (num) num.textContent = `${next.pct} %`;
-  if (name) name.textContent = label;
-  if (ring) ring.style.strokeDashoffset = (moneyRingLength * (1 - next.pct / 100)).toFixed(1);
-}
-
-let moneyCreepTimer = 0;
-
-function stopMoneyCreep() {
-  clearInterval(moneyCreepTimer);
-  moneyCreepTimer = 0;
+  paintMoneyLoad(next.pct, label);
 }
 
 function startMoneyCreep(token, from, to) {
-  stopMoneyCreep();
-  let pct = from;
-  moneyCreepTimer = setInterval(() => {
-    if (token !== moneySyncToken || pct >= to) {
-      if (token !== moneySyncToken) stopMoneyCreep();
-      return;
-    }
-    pct += 1;
-    setMoneyProgress(pct, state.moneyProgress?.label || 'Lecture du routeur');
-  }, 320);
+  runMoneyCreep(
+    () => token === moneySyncToken,
+    from,
+    to,
+    (pct) => setMoneyProgress(pct, state.moneyProgress?.label || 'Lecture du routeur'),
+  );
 }
 
 function pctLabel(part, total) {
@@ -1285,6 +1250,7 @@ async function loadRecettes(options = {}) {
   params.set('routerId', String(state.salesRouterId || 0));
   params.set('resellerId', String(state.salesResellerId || 0));
   params.set('sync', sync ? '1' : '0');
+  if (sync) params.set('force', '1');
   const data = await api(`/api/admin/recettes?${params.toString()}`);
   state.recettes = data;
   if (data?.period) {
@@ -1311,7 +1277,7 @@ function refreshMoneyView() {
       setMoneyProgress(55, 'Lecture du routeur');
       startMoneyCreep(token, 55, 92);
       if (tab === 'recettes') return loadRecettes({ sync: true });
-      return api(`/api/admin/sales?${salesQuery()}&sync=1`).then((sales) => {
+      return api(`/api/admin/sales?${salesQuery()}&sync=1&force=1`).then((sales) => {
         if (token !== moneySyncToken || state.tab !== 'sales') return;
         state.sales = sales;
         state.salesFrom = sales.period.from;
@@ -1423,8 +1389,14 @@ async function loadActifs() {
   try {
     const data = await api(`/api/admin/actifs?${params.toString()}`);
     if (token !== actifsToken) return;
-    state.actifs = data;
-    state.actifsWarning = data.warning || '';
+    const previous = state.actifs?.sessions || [];
+    if (data.warning && !(data.sessions || []).length && previous.length) {
+      state.actifsWarning = data.warning;
+      state.actifs = { ...state.actifs, warning: data.warning };
+    } else {
+      state.actifs = data;
+      state.actifsWarning = data.warning || '';
+    }
   } catch (error) {
     if (token !== actifsToken) return;
     state.actifsWarning = error.message;
@@ -1440,7 +1412,10 @@ async function loadActifs() {
       live.innerHTML = `<span class="actifs-live-count">${esc(list.length)} en ligne</span>${clock ? `<span class="actifs-live-clock">${esc(clock)}</span>` : ''}`;
       body.innerHTML = actifsTableHtml(list, { admin: true });
       const warn = document.querySelector('[data-actifs-warning]');
-      if (warn) warn.textContent = state.actifsWarning || '';
+      if (warn) {
+        warn.hidden = !state.actifsWarning;
+        warn.textContent = state.actifsWarning || '';
+      }
     } else {
       render();
     }
@@ -2625,6 +2600,9 @@ function paintQuotaChoice(overlay, rights) {
 async function boot() {
   watchIdle(idleLogout);
   if (await enforceAppUpdate()) return;
+  try {
+    await api('/api/status');
+  } catch { /* la restauration a déjà eu sa chance */ }
   if (typeof enforceLicense === 'function' && await enforceLicense()) return;
   try {
     const status = await api('/api/status');
